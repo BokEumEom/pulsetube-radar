@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only verification of activated packed Worker and first real scheduled collection.
 Safe to rerun after 23:00 KST. No data, credentials, or raw errors in logs."""
-import datetime,json,os,time,urllib.request,urllib.error
+import datetime,json,os,time,urllib.request,urllib.error,urllib.parse
 ACCOUNT="28f5e0605e780c9c3db74e0611fff959"
 BASE=f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 NAME="pulsetube-radar"
@@ -67,6 +67,29 @@ details=api("GET","/d1/database/"+target)
 print("ACTIVE_PACKED_PRODUCTION",json.dumps({"worker_version":version.get("id"),"original_db_preserved":True,"packed_binding":True,"layout":"packed-v1","youtube_secret_present":yt,"opportunity_gate_disabled":policy!="1","target_size_bytes":details.get("file_size")}),flush=True)
 inventory=query(target,"SELECT region,COUNT(*) snapshots,MAX(captured_at) latest_capture FROM youtube_snapshots GROUP BY region")
 print("TARGET_DATA_INVENTORY",json.dumps(inventory),flush=True)
+# D1 Insights uses billing-level totals, including imports/exports; query
+# account aggregate without logging unrelated database names or identifiers.
+try:
+ now=datetime.datetime.now(datetime.timezone.utc)
+ midnight=now.replace(hour=0,minute=0,second=0,microsecond=0)
+ def iso(v):return v.isoformat(timespec="seconds").replace("+00:00","Z")
+ def usage(since,until):
+  q=urllib.parse.urlencode({"since":iso(since),"until":iso(until),"limit":1000})
+  return api("GET","/d1/insights/databases?"+q)
+ daily=usage(midnight,now)
+ def sums(records):
+  return {"rows_read":sum(x.get("rows_read") or 0 for x in records),
+   "rows_written":sum(x.get("rows_written") or 0 for x in records),
+   "queries":sum(x.get("queries") or 0 for x in records)}
+ print("D1_DAILY_USAGE",json.dumps({"window_start":iso(midnight),"window_end":iso(now),
+  "account":sums(daily),"packed":sums([x for x in daily if x.get("database_id")==target]),
+  "legacy":sums([x for x in daily if x.get("database_id")==source])}),flush=True)
+ if now.timestamp()>=SLOT+300:
+  window=usage(datetime.datetime.fromtimestamp(SLOT-30,datetime.timezone.utc),now)
+  print("D1_POST_COLLECTION_USAGE",json.dumps({"window_start":iso(datetime.datetime.fromtimestamp(SLOT-30,datetime.timezone.utc)),
+   "window_end":iso(now),"packed":sums([x for x in window if x.get("database_id")==target])}),flush=True)
+except Exception as e:
+ print("D1_USAGE_UNAVAILABLE",json.dumps({"reason":str(e) if isinstance(e,RuntimeError) else type(e).__name__}),flush=True)
 if time.time()<SLOT:
  print("POST_CUTOVER_COLLECTION",json.dumps({"state":"awaiting_23KST_cron"}),flush=True)
 else:
