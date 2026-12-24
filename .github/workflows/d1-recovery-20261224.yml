@@ -58,6 +58,15 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
           compression-level: 0
+      - name: Persist encrypted diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: radar-encrypted-diagnostic
+          path: ${{ runner.temp }}/radar-recovery/radar-diagnostic.json.cms
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
       - name: Remove temporary files from ephemeral runner
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/radar-recovery"

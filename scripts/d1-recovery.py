@@ -177,29 +177,65 @@ def restore(dump,destination):
     with dump.open("rb") as f:run_quiet(["sqlite3","-bail","-cmd","PRAGMA journal_mode=MEMORY;","-cmd","PRAGMA synchronous=OFF;",str(destination)],f)
 
 def backup_archive(source,work,now):
-    # The working full SQL export is verified and used only in this runner.
-    # Keep the artifact <=29 days at capture, for 1-day artifact retention.
-    copy=work/"backup.sqlite"
-    with connect_ro(source) as src, sqlite3.connect(copy) as dst:src.backup(dst)
-    with sqlite3.connect(copy) as c:
-        c.execute("PRAGMA foreign_keys=ON")
-        c.execute("DELETE FROM youtube_snapshots WHERE captured_at < ?",(now-29*86400,))
-        c.execute("DELETE FROM youtube_collector_runs WHERE started_at < ?",(now-29*86400,))
-        if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ValueError("Local backup FK failure")
-        c.commit()
-        with gzip.open(work/"radar-backup.sql.gz","wt",encoding="utf-8") as f:
-            for line in c.iterdump():f.write(line+"\n")
-        backup_count=c.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]
-        backup_rankings=c.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]
-    # Verify the exact backup archive can be restored before publishing ciphertext.
-    with gzip.open(work/"radar-backup.sql.gz","rb") as z,(work/"backup-restore.sql").open("xb") as output:
-        shutil.copyfileobj(z,output)
-    restore(work/"backup-restore.sql",work/"backup-restore.sqlite")
-    with connect_ro(work/"backup-restore.sqlite") as restored:
-        if restored.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or restored.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]!=backup_count or restored.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]!=backup_rankings:
-            raise ValueError("Durable backup restore verification failed")
-    encrypt(work/"radar-backup.sql.gz",work/"radar-backup.sql.gz.cms")
-    return backup_count
+    phase='start'
+    try:
+        # The working full SQL export is verified and used only in this runner.
+        # Keep the artifact <=29 days at capture, for 1-day artifact retention.
+        phase="local-copy"
+        copy=work/"backup.sqlite"
+        with connect_ro(source) as src, sqlite3.connect(copy) as dst:src.backup(dst)
+        phase="retention-filter"
+        with sqlite3.connect(copy) as c:
+            c.execute("PRAGMA foreign_keys=ON")
+            c.execute("DELETE FROM youtube_snapshots WHERE captured_at < ?",(now-29*86400,))
+            c.execute("DELETE FROM youtube_collector_runs WHERE started_at < ?",(now-29*86400,))
+            phase="foreign-key-check"
+            if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ValueError("Local backup FK failure")
+            c.commit()
+            phase="sql-dump"
+            with gzip.open(work/"radar-backup.sql.gz","wt",encoding="utf-8") as f:
+                for line in c.iterdump():f.write(line+"\n")
+            phase="backup-counts"
+            backup_count=c.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]
+            backup_rankings=c.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]
+        # Verify the exact backup archive can be restored before publishing ciphertext.
+        phase="decompress-backup"
+        with gzip.open(work/"radar-backup.sql.gz","rb") as z,(work/"backup-restore.sql").open("xb") as output:
+            shutil.copyfileobj(z,output)
+        phase="restore-backup"
+        restore(work/"backup-restore.sql",work/"backup-restore.sqlite")
+        phase="validate-restored-backup"
+        with connect_ro(work/"backup-restore.sqlite") as restored:
+            if restored.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or restored.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]!=backup_count or restored.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]!=backup_rankings:
+                raise ValueError("Durable backup restore verification failed")
+        phase="encrypt-backup"
+        encrypt(work/"radar-backup.sql.gz",work/"radar-backup.sql.gz.cms")
+        return backup_count
+    except sqlite3.Error as error:
+        msg=str(error).lower()
+        category="other-sqlite"
+        for label,terms in (
+            ("schema-column-missing",("no such column",)),
+            ("schema-table-missing",("no such table",)),
+            ("schema-function-missing",("no such function",)),
+            ("schema-collation-missing",("no such collation",)),
+            ("read-only",("readonly","read-only")),
+            ("disk-full",("disk is full","database or disk is full")),
+            ("locked",("database is locked","database table is locked")),
+            ("malformed",("malformed",)),
+            ("foreign-key",("foreign key",)),
+            ("sqlite-syntax",("syntax error",)),
+            ("cannot-start-transaction",("cannot start a transaction",)),
+            ("no-transaction",("no transaction is active",)),
+            ("io-error",("disk i/o error",)),
+        ):
+            if any(term in msg for term in terms):
+                category=label;break
+        diagnostic=work/"diagnostic.json"
+        diagnostic.write_text(json.dumps({"phase":phase,"error":str(error),"sqlite_code":getattr(error,"sqlite_errorcode",None)}))
+        encrypt(diagnostic,work/"radar-diagnostic.json.cms")
+        code=getattr(error,"sqlite_errorcode",None)
+        raise ValueError(f"Backup stopped: phase={phase}, reason={category}, sqlite_code={code if isinstance(code,int) else 'unknown'}") from None
 
 def prepare(work):
     work.mkdir(parents=True,exist_ok=False)
