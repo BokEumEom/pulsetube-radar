@@ -119,3 +119,62 @@ test("packed D1 path retains all 27 scopes and exposes historical metrics withou
   });
   fixture.sqlite.close();
 });
+
+test("Opportunity Radar defaults to disabled without touching D1 or upstream",async()=>{
+  const r=await worker.fetch(new Request("http://localhost/api/youtube/opportunities"),{DB:{prepare(){throw new Error("must not read D1");}}},context());
+  assert.equal(r.status,403);
+  assert.equal((await r.json()).code,"analytics_approval_required");
+  const post=await worker.fetch(new Request("http://localhost/api/youtube/opportunities",{method:"POST"}),{},context());
+  assert.equal(post.status,405);
+});
+for(const packed of [false,true])test(`Opportunity Radar reads complete cohorts without writes or changing cron (packed=${packed})`,async()=>{
+  const fixture=setup(packed);
+  const flags={...env(fixture.db),RADAR_STORAGE_LAYOUT:packed?"packed-v1":undefined,RADAR_OPPORTUNITY_ANALYTICS_APPROVED:"1"};
+  await withUpstream(async calls=>{
+    const slot=Math.floor(Date.now()/7_200_000)*7_200_000;
+    for(const time of [slot-7_200_000,slot]){
+      const ctx=context();await worker.scheduled({scheduledTime:time,cron:COLLECTION_CRON},flags,ctx);await Promise.all(ctx.pending);
+    }
+    const before=fixture.writes;
+    const ctx=context();
+    const r=await worker.fetch(new Request("http://localhost/api/youtube/opportunities"),flags,ctx);
+    const body=await r.json();
+    assert.equal(r.status,200);assert.equal(body.status,"ready");assert.equal(body.coverage,27);assert.equal(body.uniqueVideos,1);
+    assert.equal(body.previousCapturedAt,(slot-7_200_000)/1000);assert.equal(body.intervalSeconds,7200);
+    assert.equal(fixture.writes,before);assert.equal(calls.length,54);
+    await Promise.all(ctx.pending);
+    fixture.sqlite.prepare("DELETE FROM youtube_snapshots WHERE region='KR' AND scope='all' AND captured_at=?").run(slot/1000);
+    const p=await worker.fetch(new Request("http://localhost/api/youtube/opportunities"),flags,context());
+    const partial=await p.json(); assert.notEqual(partial.capturedAt,slot/1000);assert.equal(partial.ideas.length,0);
+  });
+  fixture.sqlite.close();
+});
+
+test("opportunity endpoint reads subscriber count only from actual video-channel ID, excludes hidden, caches by fixed URL",async()=>{
+  const fixture=setup(false),slot=Math.floor(Date.now()/7_200_000)*7_200_000;
+  const flags={...env(fixture.db),RADAR_OPPORTUNITY_ANALYTICS_APPROVED:"1"};
+  await withUpstream(async()=>{
+    const ctx=context();await worker.scheduled({scheduledTime:slot,cron:COLLECTION_CRON},flags,ctx);await Promise.all(ctx.pending);
+  });
+  fixture.sqlite.exec("UPDATE youtube_rankings SET sample_count=3, views_per_hour=100,view_acceleration=20,breakout_status='EARLY',momentum_score=80");
+  const original=globalThis.fetch,oldCaches=globalThis.caches;const calls=[],cacheMap=new Map();
+  globalThis.fetch=async (url)=>{
+    const u=new URL(url);calls.push(u);
+    assert.equal(u.hostname,"www.googleapis.com");
+    if(u.pathname.endsWith("/videos")){assert.equal(u.searchParams.get("id"),"examplevideo1");return Response.json({items:[{id:"examplevideo1",snippet:{channelId:"UCactualchannel0123456789"}}]});}
+    assert.ok(u.pathname.endsWith("/channels"));assert.equal(u.searchParams.get("id"),"UCactualchannel0123456789");
+    return Response.json({items:[{id:"UCactualchannel0123456789",statistics:{subscriberCount:"12000",hiddenSubscriberCount:false}}]});
+  };
+  globalThis.caches={default:{match:async r=>cacheMap.get(r.url)?.clone(),put:async(r,response)=>{cacheMap.set(r.url,response.clone());}}};
+  try{
+    const before=fixture.writes,ctx=context();
+    const first=await worker.fetch(new Request("http://localhost/api/youtube/opportunities"),flags,ctx);
+    const result=await first.json(); await Promise.all(ctx.pending);
+    assert.equal(result.smallChannels.length,1);assert.equal(result.smallChannels[0].subscriberCount,12000);assert.equal(calls.length,2);assert.equal(fixture.writes,before);
+    const second=await worker.fetch(new Request("http://localhost/api/youtube/opportunities?arbitrary=1"),flags,context());
+    assert.equal((await second.json()).smallChannels[0].subscriberCount,12000);assert.equal(calls.length,2);
+    cacheMap.clear();
+    globalThis.fetch=async url=>new URL(url).pathname.endsWith("/videos")?Response.json({items:[{id:"examplevideo1",snippet:{channelId:"UCactualchannel0123456789"}}]}):Response.json({items:[{id:"UCactualchannel0123456789",statistics:{subscriberCount:"1000",hiddenSubscriberCount:true}}]});
+    const hidden=await worker.fetch(new Request("http://localhost/api/youtube/opportunities"),flags,context());assert.equal((await hidden.json()).smallChannels.length,0);
+  }finally{globalThis.fetch=original;globalThis.caches=oldCaches;fixture.sqlite.close();}
+});
