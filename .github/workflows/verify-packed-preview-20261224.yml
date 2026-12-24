@@ -1,0 +1,19 @@
+name: Verify exact packed Radar preview binding
+on:
+  push:
+    branches: [ops/d1-packed-preview-verify-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'BokEumEom/pulsetube-radar' && github.ref == 'refs/heads/ops/d1-packed-preview-verify-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check preview artifact and API, verify original production binding unchanged
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: python scripts/verify-packed-preview.py
