@@ -1,6 +1,7 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { COLLECTION_INTERVAL_SECONDS, isCollectionSlot } from "./free-tier-policy";
 import {
   finishCollectorRun,
   pruneSnapshots,
@@ -23,6 +24,7 @@ import {
 interface Env {
   ASSETS: Fetcher;
   DB?: D1Database;
+  RADAR_STORAGE_LAYOUT?: string;
   YT_API_KEY?: string;
   ADSENSE_PUBLISHER_ID?: string;
   ADSENSE_FEED_SLOT_ID?: string;
@@ -299,8 +301,8 @@ async function collectScope(
   env: Env,
   region: TrendRegion,
   categoryId: string | null,
+  capturedAtSeconds: number,
 ) {
-  const capturedAtSeconds = Math.floor(Date.now() / 1000);
   const videos = await fetchYouTubeTrending(env, region, categoryId);
 
   if (!env.DB) {
@@ -319,6 +321,7 @@ async function collectScope(
       categoryId,
       capturedAt: capturedAtSeconds,
       videos,
+      packed: env.RADAR_STORAGE_LAYOUT === "packed-v1",
     });
     return {
       capturedAt: new Date(capturedAtSeconds * 1000).toISOString(),
@@ -423,9 +426,10 @@ async function handleYouTubeTrending(
     }
   }
 
-  let collected: Awaited<ReturnType<typeof collectScope>>;
+  // Live trending fallback is intentionally read-only. Cron is the only D1 writer.
+  let videos: TrendSnapshotVideo[];
   try {
-    collected = await collectScope(env, region, categoryId);
+    videos = await fetchYouTubeTrending(env, region, categoryId);
   } catch (error) {
     if (error instanceof YouTubeApiError) {
       return jsonResponse(
@@ -445,9 +449,9 @@ async function handleYouTubeTrending(
   const response = trendingResponse(
     region,
     categoryId,
-    collected.capturedAt,
-    collected.videos,
-    collected.stored,
+    new Date().toISOString(),
+    videos,
+    false,
     "youtube_api",
   );
 
@@ -629,7 +633,7 @@ const worker = {
     if (url.pathname === "/api/youtube/storage-status") {
       return handleStorageRequest(request, env, async (db, requestUrl) => {
         const region = requestedRegion(requestUrl);
-        return { region, ...(await readStorageStatus(db, region)) };
+        return { region, collectionIntervalSeconds: COLLECTION_INTERVAL_SECONDS, ...(await readStorageStatus(db, region)) };
       });
     }
 
@@ -679,7 +683,8 @@ const worker = {
     env: Env,
     ctx: ExecutionContext,
   ) {
-    if (!env.DB || !env.YT_API_KEY) return;
+    if (!env.DB || !env.YT_API_KEY || !isCollectionSlot(_controller.scheduledTime)) return;
+    const capturedAtSeconds = Math.floor(_controller.scheduledTime / 1000);
 
     ctx.waitUntil((async () => {
       const categoryIds: Array<string | null> = [
@@ -700,7 +705,7 @@ const worker = {
       }
 
       const results = await Promise.allSettled(
-        collectionJobs.map((job) => collectScope(env, job.region, job.categoryId)),
+        collectionJobs.map((job) => collectScope(env, job.region, job.categoryId, capturedAtSeconds)),
       );
       let scopesSucceeded = 0;
       let videosCollected = 0;
@@ -747,7 +752,7 @@ const worker = {
       }
 
       try {
-        await pruneSnapshots(env.DB!);
+        await pruneSnapshots(env.DB!, 30, env.RADAR_STORAGE_LAYOUT === "packed-v1");
       } catch (error) {
         console.error("Snapshot retention cleanup failed", error);
       }

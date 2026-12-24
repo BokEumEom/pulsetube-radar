@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import vinext from "vinext";
 import { defineConfig } from "vite";
 import { sites } from "./build/sites-vite-plugin";
+import { COLLECTION_CRON } from "./worker/free-tier-policy";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
@@ -81,7 +82,7 @@ export default defineConfig(async () => {
         ]
       : [],
     triggers: {
-      crons: ["*/15 * * * *"],
+      crons: [COLLECTION_CRON],
     },
   };
 
