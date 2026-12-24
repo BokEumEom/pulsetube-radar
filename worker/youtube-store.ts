@@ -3,6 +3,10 @@ import {
   type BreakoutStatus,
   type TrendVideoFormat,
 } from "./trend-metrics";
+import { readPackedSignalFeed } from "./packed-signal-feed";
+import { readPackedBaseline } from "./packed-baseline";
+import { readPackedHistoryRows } from "./packed-history-lookup";
+import { PACKED_CHURN_SQL, PACKED_VALIDATION_SQL, calculatePackedChurn } from "./packed-aggregate-queries";
 import { extractKeywordTokens } from "./keyword-metrics";
 import { packRankingRows, type RankingValue } from "./compact-history";
 import { SIGNAL_MAX_AGE_SECONDS, MAX_PRUNE_SNAPSHOTS, MAX_PRUNE_RUNS, normalizeCollectorRunStatus } from "./free-tier-policy";
@@ -262,11 +266,16 @@ export async function readLatestSignals(
   db: D1Database,
   region: TrendRegion,
   maxAgeSeconds = SIGNAL_MAX_AGE_SECONDS,
+  packed = false,
+  exactBucket?: number,
 ) {
   const minimumCapturedAt = Math.floor(Date.now() / 1000) - maxAgeSeconds;
+  if(packed&&exactBucket===undefined)return readPackedSignalFeed(db,region,minimumCapturedAt);
   const meta = await db
-    .prepare(
-      `SELECT captured_bucket, MAX(captured_at) AS captured_at,
+    .prepare(exactBucket!==undefined
+      ? `SELECT captured_bucket,MAX(captured_at) captured_at,COUNT(DISTINCT scope) scope_count
+         FROM youtube_snapshots WHERE region=? AND captured_bucket=? GROUP BY captured_bucket`
+      : `SELECT captured_bucket, MAX(captured_at) AS captured_at,
               COUNT(DISTINCT scope) AS scope_count
        FROM youtube_snapshots
        WHERE region = ? AND captured_at >= ?
@@ -274,7 +283,7 @@ export async function readLatestSignals(
        ORDER BY CASE WHEN COUNT(DISTINCT scope) = 9 THEN 0 ELSE 1 END, captured_bucket DESC
        LIMIT 1`,
     )
-    .bind(region, minimumCapturedAt)
+    .bind(region, exactBucket!==undefined?exactBucket:minimumCapturedAt)
     .first<{ captured_bucket: number; captured_at: number; scope_count: number }>();
   if (!meta) return null;
 
@@ -313,7 +322,9 @@ export async function readLatestSignals(
   if (!result.results.length) return null;
 
   const baselineFrom = meta.captured_at - 30 * 24 * 3600;
-  const baselines = await db
+  const baselines = packed
+    ? await readPackedBaseline(db,region,meta.captured_bucket,meta.captured_at)
+    : (await db
     .prepare(
       `WITH latest_video AS (
          SELECT r.channel, r.video_id, r.views_per_hour,
@@ -332,8 +343,8 @@ export async function readLatestSignals(
        GROUP BY channel`,
     )
     .bind(region, baselineFrom, meta.captured_at)
-    .all<{ channel: string; baseline_velocity: number; baseline_videos: number }>();
-  const baselineByChannel = new Map(baselines.results.map((row) => [row.channel, row]));
+    .all<{ channel: string; baseline_velocity: number; baseline_videos: number }>()).results;
+  const baselineByChannel = new Map(baselines.map((row) => [row.channel, row]));
   const now = meta.captured_at;
   const signals = scoreTrendSignals(result.results.map((row) => {
     const baseline = baselineByChannel.get(row.channel);
@@ -597,9 +608,12 @@ export async function readVideoHistory(
   region: TrendRegion,
   videoId: string,
   hours: number,
+  packed = false,
 ) {
   const minimumCapturedAt = Math.floor(Date.now() / 1000) - hours * 3600;
-  const result = await db
+  const result = packed
+    ? {results:await readPackedHistoryRows(db,region,videoId,minimumCapturedAt)}
+    : await db
     .prepare(
       `WITH ranked_points AS (
          SELECT s.captured_at, r.rank, r.views, r.likes, r.views_per_hour,
@@ -691,9 +705,12 @@ export async function readCategoryTrends(db: D1Database, region: TrendRegion, ho
   });
 }
 
-export async function readChurn(db: D1Database, region: TrendRegion, hours: number) {
+export async function readChurn(db: D1Database, region: TrendRegion, hours: number, packed = false) {
   const minimumCapturedAt = Math.floor(Date.now() / 1000) - hours * 3600;
-  const result = await db
+  const result = packed
+    ? {results:calculatePackedChurn((await db.prepare(PACKED_CHURN_SQL).bind(region,minimumCapturedAt)
+        .all<{captured_at:number;video_ids:string}>()).results)}
+    : await db
     .prepare(
       `WITH hour_candidates AS (
          SELECT id, captured_at,
@@ -874,6 +891,7 @@ export async function readSignalValidation(
   db: D1Database,
   region: TrendRegion,
   horizonHours = 12,
+  packed = false,
 ) {
   const now = Math.floor(Date.now() / 1000);
   const horizonSeconds = horizonHours * 3600;
@@ -881,7 +899,7 @@ export async function readSignalValidation(
   const matureBefore = now - horizonSeconds;
   const result = await db
     .prepare(
-      `WITH signal_candidates AS (
+      packed?PACKED_VALIDATION_SQL:`WITH signal_candidates AS (
          SELECT s.scope, r.video_id, s.captured_at AS signal_at,
                 r.rank AS signal_rank, r.momentum_score,
                 ROW_NUMBER() OVER (
@@ -921,7 +939,7 @@ export async function readSignalValidation(
               AVG(CASE WHEN top10_at IS NOT NULL THEN (top10_at - signal_at) / 3600.0 END) AS average_lead_hours
        FROM outcomes`,
     )
-    .bind(region, windowFrom, matureBefore, region, horizonSeconds)
+    .bind(...(packed?[region,windowFrom,now,matureBefore,horizonSeconds]:[region,windowFrom,matureBefore,region,horizonSeconds]))
     .first<{
       observed_signals: number;
       top10_hits: number;

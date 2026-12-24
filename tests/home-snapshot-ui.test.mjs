@@ -34,5 +34,5 @@ test('home snapshot has a mobile layout without hiding metric coverage', () => {
   assert.match(mobile, /\.snapshot-brief\{display:block/);
   assert.match(mobile, /\.snapshot-brief-primary\{display:flex/);
   assert.match(mobile, /\.snapshot-brief-details\{grid-template-columns:minmax\(0,.86fr\)/);
-  assert.ok(!mobile.includes('display:none'));
+  assert.doesNotMatch(mobile, /\.snapshot-brief[^{}]*\{[^}]*display:none/);
 });

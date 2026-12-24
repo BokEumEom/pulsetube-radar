@@ -6,8 +6,8 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  Activity, AlertTriangle, ArrowLeft, BarChart3, Check, ChevronLeft, ChevronRight,
-  Clock3, Database, Palette, Play, Radio, RefreshCw, Search, ArrowRight,
+  Activity, AlertTriangle, ArrowLeft, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight,
+  Clock3, Database, Palette, Play, Radio, RefreshCw, Search,
   TrendingUp, Users,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -529,9 +529,7 @@ function Hero({ video, isSelection, isSignalLead, onClear, scopeLabel, regionLab
   scopeLabel?: string;
   regionLabel: string;
 }) {
-  return <section className="hero">
-    <img className="hero-image" src={`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`} alt="" />
-    <div className="hero-wash" />
+  return <section className="hero editorial-hero">
     <div className="hero-copy">
       <div className="eyebrow"><span>{isSelection ? `현재 ${video.rank}위` : scopeLabel ? `${scopeLabel} 1위` : isSignalLead ? `초기 신호 · 현재 ${video.rank}위` : `지금 ${regionLabel} 1위`}</span>
         <span className="category-chip">{video.category}</span>{video.isNew && <span className="new-chip">오늘 첫 진입</span>}<BreakoutBadge video={video}/>{isSignalLead && <ConfidenceBadge video={video}/>}
@@ -544,7 +542,10 @@ function Hero({ video, isSelection, isSignalLead, onClear, scopeLabel, regionLab
         {isSelection && <button className="secondary-action" onClick={onClear}><ArrowLeft /> 목록으로</button>}
       </div>
     </div>
-    <div className="live-pill"><span /> {isSignalLead ? "측정 신호" : "YouTube 현재 인기"}</div>
+    <div className="hero-visual">
+      <img className="hero-image" src={`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`} alt="" />
+      <div className="live-pill"><span /> {isSignalLead ? "측정 신호" : "YouTube 현재 인기"}</div>
+    </div>
   </section>;
 }
 
@@ -1113,19 +1114,29 @@ export default function Home() {
   const heroVideo = selected ?? (activeCategory ? visibleVideos[0] : leadSignal) ?? visibleVideos[0] ?? allVideos[0];
   return <div className="trend-app" data-theme={theme}>
     <Tabs value={activeTab} onValueChange={setActiveTab} className="app-tabs">
-      <header className="topbar">
+      <header className="topbar radar-header">
         <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
-        <nav className="primary-nav" aria-label="서비스 메뉴"><TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList><a className="top-discovery" href="/opportunities">콘텐츠 탐색 <ArrowRight aria-hidden="true"/></a></nav>
-        <div className="region-switch" aria-label="분석 국가 선택">
-          {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} onClick={() => selectRegion(item.code)}>{item.label}</button>)}
+        <nav className="primary-nav radar-service-nav" aria-label="서비스 메뉴">
+          <TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList>
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className="radar-discovery-trigger">콘텐츠 탐색<ChevronDown aria-hidden="true"/></button>
+            </PopoverTrigger>
+            <PopoverContent className="trend-app radar-discovery-popover" data-theme={theme} align="end" sideOffset={7} collisionPadding={12} aria-label="콘텐츠 탐색 유형">
+              <div className="radar-discovery-heading"><strong>콘텐츠 탐색</strong><small>한국·일본·미국 비교</small></div>
+              <ul>{DISCOVERY_SECTIONS.map(item=><li key={item.id}><a href={discoveryHref(item.id)}><span>{item.label}</span><ChevronRight aria-hidden="true"/></a></li>)}</ul>
+            </PopoverContent>
+          </Popover>
+        </nav>
+        <div className="radar-header-controls">
+          <div className="region-switch" aria-label="분석 국가 선택">
+            {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} onClick={() => selectRegion(item.code)}>{item.label}</button>)}
+          </div>
+          <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/>
+          <div className="top-actions"><button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button><button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button></div>
         </div>
-        <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/><div className="top-actions"><button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button><button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button></div>
       </header>
       <TabsContent value="home" className="tab-content">
-        <section className="discovery-launch" aria-label="콘텐츠 탐색 바로가기">
-          <a className="opp-home-entry" href="/opportunities"><span><b>콘텐츠 기회 탐색</b><small>한국·일본·미국 비교</small></span><ArrowRight aria-hidden="true"/></a>
-          <nav className="discovery-shortcuts" aria-label="탐색 유형">{DISCOVERY_SECTIONS.map(item=><a key={item.id} href={discoveryHref(item.id)}>{item.label}<ChevronRight aria-hidden="true"/></a>)}</nav>
-        </section>
         {heroVideo ? <Hero video={heroVideo} isSelection={Boolean(selected)} isSignalLead={isSignalLead} onClear={()=>setSelected(null)} scopeLabel={categoryVideos ? activeCategory?.label : undefined} regionLabel={activeRegion.label}/> : <DataUnavailableHero loading={dataLoading} error={dataError} refreshing={refreshing} onRetry={()=>void refresh()} regionLabel={activeRegion.label}/>}
         <DataStatusAlert freshness={dataFreshness} collectorStatus={collectorStatus} onRetry={()=>void refresh()}/>
 

@@ -4,6 +4,7 @@ import vinext from "vinext";
 import { defineConfig } from "vite";
 import { sites } from "./build/sites-vite-plugin";
 import { COLLECTION_CRON } from "./worker/free-tier-policy";
+import { resolveRadarBinding } from "./build/radar-binding";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
@@ -44,15 +45,14 @@ export default defineConfig(async () => {
   process.env.MINIFLARE_REGISTRY_PATH ??= ".wrangler/registry";
 
   const { d1, r2 } = await loadHostingConfig();
-  const externalD1DatabaseId = process.env.D1_DATABASE_ID?.trim();
-  const externalD1DatabaseName =
-    process.env.D1_DATABASE_NAME?.trim() || "pulsetube-radar-history";
+  const {databaseId:externalD1DatabaseId,databaseName:externalD1DatabaseName,layout}=resolveRadarBinding(process.env);
   const localBindingConfig = {
     main: "./worker/index.ts",
     compatibility_flags: ["nodejs_compat"],
     // The Cloudflare dashboard owns production values. Preserve them when the
     // generated Wrangler config is deployed from the connected repository.
     keep_vars: true,
+    vars: { RADAR_STORAGE_LAYOUT: layout },
     secrets: {
       required: ["YT_API_KEY"],
     },
