@@ -1,0 +1,59 @@
+name: One-time Radar D1 backup and packed staging
+on:
+  push:
+    branches: ["ops/d1-recovery-run-20261224"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pulsetube-d1-recovery-20261224
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.repository == 'BokEumEom/pulsetube-radar' && github.ref == 'refs/heads/ops/d1-recovery-run-20261224' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check recovery and compaction tests
+        run: |
+          python3 -m unittest discover -s tests -p 'test_d1_recovery.py'
+          python3 -m unittest discover -s tests -p 'test_compact_migration.py'
+          command -v sqlite3 >/dev/null
+      - name: Read-only export and verify encrypted independent backup
+        id: prepare
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: |
+          umask 077
+          python3 scripts/d1-recovery.py prepare --work "$RUNNER_TEMP/radar-recovery"
+      - name: Persist only encrypted backup and manifest (one day)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: radar-encrypted-recovery-backup
+          path: |
+            ${{ runner.temp }}/radar-recovery/radar-backup.sql.gz.cms
+            ${{ runner.temp }}/radar-recovery/radar-manifest.json.cms
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: Create and verify separate packed D1 without switching live binding
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: |
+          umask 077
+          python3 scripts/d1-recovery.py stage --work "$RUNNER_TEMP/radar-recovery"
+      - name: Persist only encrypted staged DB result
+        if: always() && steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: radar-encrypted-recovery-result
+          path: ${{ runner.temp }}/radar-recovery/radar-recovery-result.json.cms
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+      - name: Remove temporary files from ephemeral runner
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/radar-recovery"
