@@ -29,10 +29,10 @@ import { DISCOVERY_SECTIONS, discoveryHref, RADAR_HOME_TABS, radarHomeTab } from
 
 type TrendRegion = "KR" | "JP" | "US";
 
-const TREND_REGIONS: ReadonlyArray<{ code: TrendRegion; label: string }> = [
-  { code: "KR", label: "대한민국" },
-  { code: "JP", label: "일본" },
-  { code: "US", label: "미국" },
+const TREND_REGIONS: ReadonlyArray<{ code: TrendRegion; label: string; shortLabel: string }> = [
+  { code: "KR", label: "대한민국", shortLabel: "한국" },
+  { code: "US", label: "미국", shortLabel: "미국" },
+  { code: "JP", label: "일본", shortLabel: "일본" },
 ];
 
 type TrendingApiResponse = {
@@ -1114,7 +1114,22 @@ export default function Home() {
   return <div className="trend-app" data-theme={theme}>
     <Tabs value={activeTab} onValueChange={setActiveTab} className="app-tabs">
       <header className="topbar radar-header">
-        <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
+        <div className="radar-context-row">
+          <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
+          <div className="radar-market-control">
+            <span className="radar-market-label" aria-hidden="true">분석 국가</span>
+            <div className="region-switch" role="group" aria-label="분석 국가 선택">
+              {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} aria-pressed={region === item.code} aria-label={item.label} onClick={() => selectRegion(item.code)}>{item.shortLabel}</button>)}
+            </div>
+          </div>
+          <div className="radar-header-controls" role="group" aria-label="데이터 상태 및 화면 도구">
+            <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/>
+            <div className="top-actions">
+              <button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button>
+              <button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button>
+            </div>
+          </div>
+        </div>
         <nav className="primary-nav radar-service-nav" aria-label="서비스 메뉴">
           <TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList>
           <Popover>
@@ -1127,13 +1142,6 @@ export default function Home() {
             </PopoverContent>
           </Popover>
         </nav>
-        <div className="radar-header-controls">
-          <div className="region-switch" aria-label="분석 국가 선택">
-            {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} onClick={() => selectRegion(item.code)}>{item.label}</button>)}
-          </div>
-          <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/>
-          <div className="top-actions"><button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button><button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button></div>
-        </div>
       </header>
       <TabsContent value="home" className="tab-content">
         {heroVideo ? <Hero video={heroVideo} isSelection={Boolean(selected)} isSignalLead={isSignalLead} onClear={()=>setSelected(null)} scopeLabel={categoryVideos ? activeCategory?.label : undefined} regionLabel={activeRegion.label}/> : <DataUnavailableHero loading={dataLoading} error={dataError} refreshing={refreshing} onRetry={()=>void refresh()} regionLabel={activeRegion.label}/>}

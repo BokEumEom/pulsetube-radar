@@ -17,13 +17,16 @@ test('one discovery disclosure in the masthead exposes all four real link destin
   assert.doesNotMatch(page,/className="(?:discovery-launch|top-discovery|opp-home-entry|discovery-shortcuts)"/);
   assert.doesNotMatch(css,/\.(?:discovery-launch|top-discovery|opp-home-entry|discovery-shortcuts)\b/);
   assert.match(head,/className="radar-header-controls"/);
+  assert.match(head,/className="radar-context-row"/);
+  assert.match(head,/className="radar-market-control"/);
+  assert.ok(head.indexOf('className="radar-context-row"')<head.indexOf('<nav className="primary-nav radar-service-nav"'));
   assert.match(head,/RADAR_HOME_TABS\.map/);
   assert.match(head,/DataStatusControl/);
 });
 
 test('navigation pins discovery and only the tabs scroll on small screens',()=>{
   const mobile=css.slice(css.indexOf('@media(max-width:1100px){\n .trend-app .radar-header'));
-  assert.match(mobile,/grid-template-areas:"brand controls" "menu menu"/);
+  assert.match(mobile,/\.radar-context-row\{[^}]*min-height:54px/);
   assert.match(mobile,/\.radar-header \.radar-service-nav\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
   assert.match(css,/\.radar-header \.radar-service-nav \.top-tabs\{[^}]*overflow-x:auto/);
   assert.match(mobile,/\.radar-header \.radar-discovery-trigger\{justify-self:end/);
@@ -59,4 +62,22 @@ test('five navigation labels use readable type and retain 44px touch targets whe
   assert.match(mobile,/\.radar-header \.radar-service-nav \.top-tabs button\{font-size:13px!important\}/);
   assert.match(css,/\.radar-header \.radar-service-nav \.top-tabs\{[^}]*overflow-x:auto/);
   assert.match(css,/\.radar-header \.radar-service-nav \.top-tabs button\[data-state="active"\]\{font-weight:750!important\}/);
+});
+
+
+test('market context and tools remain distinct and visible with 44px controls on phones',()=>{
+  const regionOrder=page.slice(page.indexOf('const TREND_REGIONS:'),page.indexOf('type TrendingApiResponse'));
+  assert.match(regionOrder,/code: "KR", label: "대한민국", shortLabel: "한국"[\s\S]*code: "US", label: "미국", shortLabel: "미국"[\s\S]*code: "JP", label: "일본", shortLabel: "일본"/);
+  assert.match(page,/aria-pressed=\{region === item\.code\}[^\n]*>\{item\.shortLabel\}/);
+  assert.match(page,/role="group" aria-label="데이터 상태 및 화면 도구"/);
+  assert.match(page,/<span>새로고침<\/span>/);
+  assert.match(page,/<span>테마<\/span>/);
+  const mobile=css.slice(css.indexOf('@media(max-width:780px){\n .trend-app .radar-header'));
+  assert.match(mobile,/\.radar-market-control \.region-switch button\{[^}]*min-width:44px;min-height:44px/);
+  assert.match(mobile,/\.radar-header-controls \.data-status-trigger\{[^}]*width:44px;min-height:44px/);
+  assert.match(mobile,/\.radar-header-controls \.data-status-trigger span\{display:block/);
+  assert.match(mobile,/\.radar-header-controls \.top-actions button\{[^}]*min-width:44px;min-height:44px/);
+  assert.match(mobile,/\.radar-header-controls \.top-actions button span\{display:block/);
+  assert.match(mobile,/grid-template-areas:"identity tools" "market market"/);
+  assert.match(css,/\.radar-market-control \.region-switch button\.active\{[^}]*border-bottom-color:var\(--accent\)/);
 });

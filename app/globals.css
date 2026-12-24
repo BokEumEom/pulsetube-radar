@@ -152,29 +152,35 @@
 }
 
 
-/* One editorial masthead. Exploration has one doorway, with four direct routes. */
-.trend-app .radar-header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:18px;height:64px;min-height:64px;padding:0 max(24px,calc((100vw - 1452px)/2));background:var(--bg);border-bottom:1px solid var(--border)}
-.trend-app .radar-header .brand{min-width:0;margin:0;gap:8px}
+/* Radar masthead: identity + market context + tools, then primary navigation. */
+.trend-app .radar-header{display:block;height:auto;min-height:0;padding:0 max(24px,calc((100vw - 1452px)/2));background:var(--bg);border-bottom:1px solid var(--border)}
+.radar-context-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:20px;min-height:58px}
+.trend-app .radar-header .brand{justify-self:start;min-width:44px;min-height:44px;margin:0;gap:8px}
 .trend-app .radar-header .brand .brand-wordmark{display:flex;flex-direction:row;align-items:center;gap:4px;font-size:15px;font-weight:650;white-space:nowrap;letter-spacing:0}
 .trend-app .radar-header .brand .brand-wordmark b{font-size:15px;letter-spacing:0;color:var(--accent)}
-.radar-header .radar-service-nav{min-width:0;display:grid;grid-template-columns:minmax(0,max-content) auto;gap:15px;align-items:stretch;align-self:stretch;overflow:visible;justify-content:start}
+.radar-market-control{display:flex;align-items:center;gap:11px;min-width:0}
+.radar-market-label{color:var(--muted-fg);font-size:11px;font-weight:600;white-space:nowrap}
+.radar-market-control .region-switch{display:flex;flex:none;gap:3px;padding:0;margin:0;border:0;border-radius:0;background:none}
+.radar-market-control .region-switch button{min-width:44px;min-height:44px;padding:0 9px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted-fg);font-size:13px;font-weight:600;white-space:nowrap}
+.radar-market-control .region-switch button.active{background:none;border-bottom-color:var(--accent);color:var(--fg);font-weight:800}
+.radar-market-control .region-switch button:hover{color:var(--fg)}
+.radar-header-controls{display:flex;align-items:center;justify-content:flex-end;gap:5px;min-width:0;border-left:1px solid var(--border);padding-left:16px}
+.radar-header-controls .data-status-trigger{flex:0 0 auto;min-width:44px;min-height:44px;margin:0;padding:4px 8px;border:0;border-radius:0;background:none;color:var(--fg);font-size:12px;font-weight:650;white-space:nowrap}
+.radar-header-controls .data-status-trigger span{display:inline}
+.radar-header-controls .data-status-trigger small{display:inline;color:var(--muted-fg);font-size:10px}
+.radar-header-controls .top-actions{display:flex;flex:none;gap:2px}
+.radar-header-controls .top-actions button{display:flex;align-items:center;justify-content:center;gap:5px;min-width:44px;min-height:44px;padding:7px;border:0;border-radius:0;background:none;color:var(--muted-fg);font-size:12px;font-weight:600}
+.radar-header-controls .top-actions button:hover{color:var(--fg);background:var(--bg2)}
+.radar-header-controls .top-actions button svg{width:17px;height:17px}
+.radar-header-controls .top-actions button span{display:inline;white-space:nowrap}
+.radar-header .radar-service-nav{display:grid;grid-template-columns:minmax(0,max-content) auto;align-items:stretch;justify-content:start;gap:18px;min-width:0;min-height:46px;border-top:1px solid var(--border);overflow:visible}
 .radar-header .radar-service-nav .top-tabs{width:max-content!important;min-width:0;max-width:100%;height:100%!important;min-height:44px!important;gap:15px!important;overflow-x:auto;scrollbar-width:none}
 .radar-header .radar-service-nav .top-tabs button{flex:0 0 auto!important;white-space:nowrap;min-width:44px!important;min-height:44px!important;padding:0 4px!important;font-size:14px!important;font-weight:650!important}
 .radar-header .radar-service-nav .top-tabs button[data-state="active"]{font-weight:750!important}
-.radar-header .radar-discovery-trigger{align-self:center;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:44px;padding:0 0 0 13px;border:0;border-left:1px solid var(--border);border-radius:0;background:none;color:var(--fg);font-size:14px;font-weight:700;white-space:nowrap;cursor:pointer}
+.radar-header .radar-discovery-trigger{align-self:center;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:44px;min-height:44px;padding:0 0 0 14px;border:0;border-left:1px solid var(--border);border-radius:0;background:none;color:var(--fg);font-size:14px;font-weight:700;white-space:nowrap;cursor:pointer}
 .radar-header .radar-discovery-trigger svg{width:14px;height:14px;color:var(--muted-fg)}
 .radar-header .radar-discovery-trigger:hover,.radar-header .radar-discovery-trigger[data-state="open"]{color:var(--accent)}
 .radar-header .radar-discovery-trigger[data-state="open"] svg{transform:rotate(180deg)}
-.radar-header-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
-.radar-header-controls .region-switch,.radar-header-controls .data-status-trigger{flex:none;margin:0}
-.radar-header-controls .region-switch{border:0;background:none;padding:0;gap:2px}
-.radar-header-controls .region-switch button{background:transparent;min-height:34px;padding:5px 8px;border-bottom:2px solid transparent;border-radius:0;font-size:11px}
-.radar-header-controls .region-switch button.active{background:none;border-color:var(--accent);color:var(--fg);font-weight:700}
-.radar-header-controls .data-status-trigger{border:0;background:transparent;padding:7px 5px}
-.radar-header-controls .top-actions{flex:none;gap:1px}
-.radar-header-controls .top-actions button{height:34px;min-width:34px;padding:7px;border:0;background:none}
-.radar-header-controls .top-actions button:hover{background:var(--bg2)}
-.radar-header-controls .top-actions button span{display:none}
 .trend-app.radar-discovery-popover{min-height:0!important;width:min(310px,calc(100vw - 24px))!important;padding:0!important;background:var(--panel-solid)!important;color:var(--fg)!important;border:1px solid var(--border)!important;border-radius:6px!important;box-shadow:0 10px 30px var(--shadow)!important;z-index:70}
 .radar-discovery-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:13px 14px 10px;border-bottom:1px solid var(--border)}
 .radar-discovery-heading strong{font-size:13px;font-weight:750}.radar-discovery-heading small{font-size:10px;color:var(--muted-fg)}
@@ -182,21 +188,32 @@
 .radar-discovery-popover a{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;padding:8px 14px;color:var(--fg);font-size:13px;text-decoration:none;font-weight:600}
 .radar-discovery-popover a:hover,.radar-discovery-popover a:focus-visible{background:var(--bg2);color:var(--accent)}
 .radar-discovery-popover a svg{width:14px;height:14px;color:var(--muted-fg)}
+@media(min-width:1101px){
+ .trend-app .sidebar{top:126px;max-height:calc(100vh - 150px)}
+}
 @media(max-width:1100px){
- .trend-app .radar-header{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"brand controls" "menu menu";gap:0 12px;height:auto;min-height:0;padding:0 18px}
- .trend-app .radar-header .brand{grid-area:brand;min-height:50px}
- .radar-header-controls{grid-area:controls;min-height:50px}
- .radar-header .radar-service-nav{grid-area:menu;order:0;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-height:44px;border-top:1px solid var(--border);overflow:visible}
+ .trend-app .radar-header{padding:0 20px}
+ .radar-context-row{gap:16px;min-height:54px}
+ .radar-header-controls{padding-left:12px}
+ .radar-header-controls .data-status-trigger small{display:none}
+ .radar-header .radar-service-nav{width:100%;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-height:44px;overflow:visible}
  .radar-header .radar-service-nav .top-tabs{width:max-content!important;max-width:100%;gap:13px!important;flex:initial!important}
- .radar-header .radar-discovery-trigger{justify-self:end;padding:0 0 0 10px;min-height:44px}
+ .radar-header .radar-discovery-trigger{justify-self:end;padding:0 0 0 10px}
 }
 @media(max-width:780px){
- .trend-app .radar-header{padding:0 14px;gap:0 8px}
- .radar-header-controls{gap:4px}
- .radar-header-controls .region-switch{gap:0}
- .radar-header-controls .region-switch button{padding:4px 6px;font-size:10px}
- .radar-header-controls .data-status-trigger{padding:6px 4px}
- .radar-header-controls .top-actions button{height:32px;min-width:32px;padding:6px}
+ .trend-app .radar-header{padding:0 12px}
+ .radar-context-row{grid-template-columns:minmax(44px,1fr) auto auto;gap:5px;min-height:52px}
+ .radar-market-control{gap:0}
+ .radar-market-label{display:none}
+ .radar-market-control .region-switch{gap:0}
+ .radar-market-control .region-switch button{min-width:44px;min-height:44px;padding:0 3px;font-size:12px}
+ .radar-header-controls{gap:0;padding-left:3px}
+ .radar-header-controls .data-status-trigger{flex-direction:column;justify-content:center;gap:4px;width:44px;min-height:44px;padding:3px 1px;text-align:center}
+ .radar-header-controls .data-status-trigger span{display:block;font-size:10px;line-height:1.2;white-space:normal}
+ .radar-header-controls .top-actions{gap:0}
+ .radar-header-controls .top-actions button{flex-direction:column;justify-content:center;gap:3px;padding:3px 1px;min-width:44px;min-height:44px;font-size:10px;line-height:1.2}
+ .radar-header-controls .top-actions button span{display:block}
+ .radar-header-controls .top-actions button svg{width:17px;height:17px;flex:none}
  .radar-header .radar-service-nav .top-tabs{gap:9px!important}
  .radar-header .radar-service-nav .top-tabs button{font-size:13px!important}
  .radar-header .radar-discovery-trigger{font-size:13px;gap:4px}
@@ -204,6 +221,14 @@
 @media(max-width:480px){
  .trend-app .radar-header .brand .brand-wordmark{display:none}
  .trend-app .radar-header .brand-mark{width:32px;height:32px}
+}
+@media(max-width:350px){
+ .trend-app .radar-header{padding:0 10px}
+ .radar-context-row{grid-template-columns:minmax(44px,1fr) auto;grid-template-areas:"identity tools" "market market";gap:0;min-height:0}
+ .radar-context-row .brand{grid-area:identity}
+ .radar-header-controls{grid-area:tools;border-left:0;padding-left:0}
+ .radar-market-control{grid-area:market;justify-content:space-between;border-top:1px solid var(--border)}
+ .radar-market-label{display:inline}
 }
 
 /* Keep the full-width production lead image; only the surrounding navigation and metrics changed. */
