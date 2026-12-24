@@ -1,7 +1,9 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
-import { COLLECTION_INTERVAL_SECONDS, isCollectionSlot } from "./free-tier-policy";
+import { COLLECTION_INTERVAL_SECONDS, SIGNAL_MAX_AGE_SECONDS, isCollectionSlot } from "./free-tier-policy";
+import { buildOpportunityRadar, validateCohort } from "../lib/opportunity-radar";
+import { readOpportunityCohorts, readOpportunitySubscribers } from "./opportunity-store";
 import {
   finishCollectorRun,
   pruneSnapshots,
@@ -25,6 +27,7 @@ interface Env {
   ASSETS: Fetcher;
   DB?: D1Database;
   RADAR_STORAGE_LAYOUT?: string;
+  RADAR_OPPORTUNITY_ANALYTICS_APPROVED?: string;
   YT_API_KEY?: string;
   ADSENSE_PUBLISHER_ID?: string;
   ADSENSE_FEED_SLOT_ID?: string;
@@ -623,6 +626,33 @@ const worker = {
       });
     }
 
+    if (url.pathname === "/api/youtube/opportunities") {
+      if (request.method !== "GET") return jsonResponse({error:"Method not allowed",code:"method_not_allowed"},405,{Allow:"GET","Cache-Control":"no-store"});
+      if (env.RADAR_OPPORTUNITY_ANALYTICS_APPROVED !== "1") {
+        return jsonResponse({error:"YouTube 분석 승인 및 운영 검증 후 활성화됩니다.",code:"analytics_approval_required"},403,{"Cache-Control":"no-store"});
+      }
+      if (!env.DB) return storageUnavailable();
+      // Fixed URL: callers cannot cause arbitrary ranges, video IDs or cache-key permutations.
+      const cacheKey = new Request(new URL("/api/youtube/opportunities",request.url).toString());
+      const cache = typeof caches !== "undefined" ? (caches as CacheStorage & { default?: Cache }).default : undefined;
+      const cached = await cache?.match(cacheKey).catch(()=>undefined);
+      if (cached) return cached;
+      try {
+        const now=Math.floor(Date.now()/1000);
+        const {latest,previous}=await readOpportunityCohorts(env.DB,now);
+        const fresh=validateCohort(latest)&&latest.capturedAt<=now+60&&now-latest.capturedAt<=SIGNAL_MAX_AGE_SECONDS;
+        const subscribers=fresh?await readOpportunitySubscribers(latest,env.YT_API_KEY):{};
+        const result=buildOpportunityRadar(latest,previous,subscribers,{now,intervalSeconds:COLLECTION_INTERVAL_SECONDS,maxAgeSeconds:SIGNAL_MAX_AGE_SECONDS});
+        const ttl=result.status==="ready"&&result.capturedAt!==null?Math.max(1,Math.min(300,SIGNAL_MAX_AGE_SECONDS-(now-result.capturedAt))):60;
+        const response=jsonResponse(result,200,{"Cache-Control":`public, max-age=${ttl}`});
+        if(cache)ctx.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));
+        return response;
+      } catch(error) {
+        console.error("Opportunity D1 read failed",error);
+        return jsonResponse({error:"기회 탐색 데이터는 아직 준비되지 않았습니다.",code:"storage_not_ready"},503,{"Cache-Control":"no-store"});
+      }
+    }
+
     if (url.pathname === "/api/youtube/signal-validation") {
       return handleStorageRequest(request, env, async (db, requestUrl) => {
         const region = requestedRegion(requestUrl);
@@ -675,7 +705,9 @@ const worker = {
       }, allowedWidths);
     }
 
-    return injectAdSenseConfig(await handler.fetch(request, env, ctx), env);
+    const response = await handler.fetch(request, env, ctx);
+    // Do not add ads or the ad script to the experimental opportunity board.
+    return /^\/opportunities(?:\/|$)/.test(url.pathname) ? response : injectAdSenseConfig(response, env);
   },
 
   async scheduled(
