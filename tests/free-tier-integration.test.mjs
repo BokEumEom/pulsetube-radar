@@ -178,3 +178,22 @@ test("opportunity endpoint reads subscriber count only from actual video-channel
     const hidden=await worker.fetch(new Request("http://localhost/api/youtube/opportunities"),flags,context());assert.equal((await hidden.json()).smallChannels.length,0);
   }finally{globalThis.fetch=original;globalThis.caches=oldCaches;fixture.sqlite.close();}
 });
+
+test("packed signal cache shares canonical region keys without writing to D1", async()=>{
+ const fixture=setup(true), flags={...env(fixture.db),RADAR_STORAGE_LAYOUT:"packed-v1"};
+ await withUpstream(async()=>{
+  const slot=Math.floor(Date.now()/7_200_000)*7_200_000;
+  const ctx=context();await worker.scheduled({scheduledTime:slot,cron:COLLECTION_CRON},flags,ctx);await Promise.all(ctx.pending);
+  const map=new Map();globalThis.caches={default:{match:async req=>map.get(req.url)?.clone(),put:async(req,res)=>{map.set(req.url,res.clone());}}};
+  let reads=0;const db={...fixture.db,prepare(sql){reads++;return fixture.db.prepare(sql);}};
+  const before=fixture.writes;const one=context();
+  let r=await worker.fetch(new Request("http://localhost/api/youtube/signals?region=KR&noise=1"),{...flags,DB:db},one);
+  assert.equal(r.status,200);assert.equal((await r.json()).scopeCount,9);await Promise.all(one.pending);
+  assert.ok(reads>0);reads=0;
+  r=await worker.fetch(new Request("http://localhost/api/youtube/signals?noise=2&region=KR"),{...flags,DB:db},context());
+  assert.equal(r.status,200);assert.equal((await r.json()).scopeCount,9);
+  assert.equal(reads,0,"canonical cache hit must not query D1");
+  assert.equal(fixture.writes,before,"HTTP analytics never write to D1");
+ });
+ fixture.sqlite.close();
+});

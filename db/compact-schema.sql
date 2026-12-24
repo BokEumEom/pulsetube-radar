@@ -51,3 +51,27 @@ CREATE VIEW youtube_rankings AS SELECT
  json_extract(m.metadata_json,'$[8]') AS published_at
 FROM youtube_snapshot_payloads p JOIN json_each(p.rows_json) j
 JOIN youtube_video_metadata m ON m.id=json_extract(j.value,'$[0]');
+-- Apply to the recovered packed database only. Legacy DB remains unchanged.
+CREATE TABLE IF NOT EXISTS youtube_packed_channel_baselines (
+ region TEXT NOT NULL,
+ captured_bucket INTEGER NOT NULL,
+ captured_at INTEGER NOT NULL,
+ state_json TEXT NOT NULL CHECK(json_valid(state_json)),
+ channels_json TEXT NOT NULL CHECK(json_valid(channels_json)),
+ PRIMARY KEY(region,captured_bucket)
+) WITHOUT ROWID;
+-- Apply to the verified packed recovery DB only.
+CREATE INDEX IF NOT EXISTS youtube_video_metadata_video_id_idx
+ON youtube_video_metadata(json_extract(metadata_json,'$[0]'));
+-- Materialized public signal response, only on packed D1.
+CREATE TABLE IF NOT EXISTS youtube_packed_signal_feeds (
+ region TEXT NOT NULL, captured_bucket INTEGER NOT NULL, captured_at INTEGER NOT NULL,
+ scope_count INTEGER NOT NULL, analysis_count INTEGER NOT NULL, chunk_count INTEGER NOT NULL,
+ PRIMARY KEY(region,captured_bucket)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS youtube_packed_signal_feed_chunks (
+ region TEXT NOT NULL, captured_bucket INTEGER NOT NULL, seq INTEGER NOT NULL,
+ payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+ PRIMARY KEY(region,captured_bucket,seq),
+ FOREIGN KEY(region,captured_bucket) REFERENCES youtube_packed_signal_feeds(region,captured_bucket) ON DELETE CASCADE
+) WITHOUT ROWID;

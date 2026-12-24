@@ -3,6 +3,8 @@ import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } fr
 import handler from "vinext/server/app-router-entry";
 import { COLLECTION_INTERVAL_SECONDS, SIGNAL_MAX_AGE_SECONDS, isCollectionSlot } from "./free-tier-policy";
 import { buildOpportunityRadar, validateCohort } from "../lib/opportunity-radar";
+import { storePackedSignalFeed } from "./packed-signal-feed";
+import { rebuildPackedBaseline } from "./packed-baseline";
 import { readOpportunityCohorts, readOpportunitySubscribers } from "./opportunity-store";
 import {
   finishCollectorRun,
@@ -490,6 +492,7 @@ const requestedRegion = (url: URL): TrendRegion => {
 async function handleStorageRequest(
   request: Request,
   env: Env,
+  ctx: ExecutionContext,
   reader: (db: D1Database, url: URL) => Promise<unknown>,
 ) {
   if (request.method !== "GET") {
@@ -502,9 +505,48 @@ async function handleStorageRequest(
   if (!env.DB) return storageUnavailable();
 
   try {
-    return jsonResponse(await reader(env.DB, new URL(request.url)), 200, {
-      "Cache-Control": "public, max-age=60, s-maxage=300",
-    });
+    const requestUrl = new URL(request.url);
+    const packed = env.RADAR_STORAGE_LAYOUT === "packed-v1";
+    const cache = packed && typeof caches !== "undefined" ? (caches as CacheStorage & {default?:Cache}).default : undefined;
+    let cacheKey: Request | undefined;
+    if(packed) {
+      // Canonical keys share results across reordered/irrelevant query strings.
+      // Keep supported user-visible periods, not unbounded custom cache keys.
+      const path=requestUrl.pathname;
+      const params=new URLSearchParams({layout:"packed-v1"});
+      if(path!=="/api/youtube/collector-status") params.set("region",requestedRegion(requestUrl));
+      if(["/api/youtube/history","/api/youtube/category-trends","/api/youtube/churn","/api/youtube/rising-keywords"].includes(path)) {
+        const hours=requestedHours(requestUrl);
+        const allowed=path==="/api/youtube/rising-keywords"?[24,168]:[24,168,720];
+        if(!allowed.includes(hours)) throw new RequestValidationError("지원하지 않는 분석 기간입니다.");
+        params.set("hours",String(hours));
+      }
+      if(path==="/api/youtube/history") {
+        const id=requestUrl.searchParams.get("videoId")??"";
+        if(!/^[A-Za-z0-9_-]{6,32}$/.test(id)) throw new RequestValidationError("올바른 YouTube videoId가 필요합니다.");
+        params.set("videoId",id);
+      }
+      const normalized=new URL(requestUrl.origin+path);normalized.search=params.toString();
+      cacheKey=new Request(normalized.toString());
+      const cached=await cache?.match(cacheKey).catch(()=>undefined);
+      if(cached) return cached;
+    }
+    const data=await reader(env.DB,requestUrl);
+    const now=Math.floor(Date.now()/1000);
+    const toNext=COLLECTION_INTERVAL_SECONDS-(now%COLLECTION_INTERVAL_SECONDS);
+    let ttl=packed?Math.max(15,Math.min(300,toNext)):300;
+    if(requestUrl.pathname==="/api/youtube/collector-status") ttl=Math.min(ttl,30);
+    // Retrospective weekly analysis is not the live ranking. Keep its
+    // expensive, fixed-range results longer at the edge; no HTTP D1 writes.
+    if(packed&&requestUrl.pathname==="/api/youtube/signal-validation") ttl=1800;
+    if(packed&&requestUrl.pathname==="/api/youtube/rising-keywords"&&requestedHours(requestUrl)===168) ttl=900;
+    if(requestUrl.pathname==="/api/youtube/signals") {
+      const captured=(data as {capturedAt?:string|null}).capturedAt;
+      ttl=captured?Math.max(1,Math.min(ttl,SIGNAL_MAX_AGE_SECONDS-(now-Math.floor(Date.parse(captured)/1000)))):30;
+    }
+    const response=jsonResponse(data,200,{"Cache-Control":`public, max-age=${Math.min(60,ttl)}, s-maxage=${ttl}`});
+    if(cache&&cacheKey)ctx.waitUntil(cache.put(cacheKey,response.clone()).catch(()=>{}));
+    return response;
   } catch (error) {
     if (error instanceof RequestValidationError) {
       return jsonResponse(
@@ -563,7 +605,7 @@ const worker = {
     }
 
     if (url.pathname === "/api/youtube/history") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const videoId = requestUrl.searchParams.get("videoId") ?? "";
         if (!/^[A-Za-z0-9_-]{6,32}$/.test(videoId)) {
           throw new RequestValidationError("올바른 YouTube videoId가 필요합니다.");
@@ -574,13 +616,13 @@ const worker = {
           region,
           videoId,
           hours,
-          points: await readVideoHistory(db, region, videoId, hours),
+          points: await readVideoHistory(db, region, videoId, hours, env.RADAR_STORAGE_LAYOUT === "packed-v1"),
         };
       });
     }
 
     if (url.pathname === "/api/youtube/category-trends") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const hours = requestedHours(requestUrl);
         const region = requestedRegion(requestUrl);
         return {
@@ -592,19 +634,19 @@ const worker = {
     }
 
     if (url.pathname === "/api/youtube/churn") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const hours = requestedHours(requestUrl);
         const region = requestedRegion(requestUrl);
         return {
           region,
           hours,
-          points: await readChurn(db, region, hours),
+          points: await readChurn(db, region, hours, env.RADAR_STORAGE_LAYOUT === "packed-v1"),
         };
       });
     }
 
     if (url.pathname === "/api/youtube/rising-keywords") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const hours = requestedHours(requestUrl);
         const region = requestedRegion(requestUrl);
         return {
@@ -616,9 +658,9 @@ const worker = {
     }
 
     if (url.pathname === "/api/youtube/signals") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const region = requestedRegion(requestUrl);
-        const result = await readLatestSignals(db, region);
+        const result = await readLatestSignals(db, region, SIGNAL_MAX_AGE_SECONDS, env.RADAR_STORAGE_LAYOUT === "packed-v1");
         if (!result) {
           return { region, capturedAt: null, scopeCount: 0, analysisCount: 0, videos: [] };
         }
@@ -654,21 +696,21 @@ const worker = {
     }
 
     if (url.pathname === "/api/youtube/signal-validation") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const region = requestedRegion(requestUrl);
-        return { region, ...(await readSignalValidation(db, region, 12)) };
+        return { region, ...(await readSignalValidation(db, region, 12, env.RADAR_STORAGE_LAYOUT === "packed-v1")) };
       });
     }
 
     if (url.pathname === "/api/youtube/storage-status") {
-      return handleStorageRequest(request, env, async (db, requestUrl) => {
+      return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const region = requestedRegion(requestUrl);
         return { region, collectionIntervalSeconds: COLLECTION_INTERVAL_SECONDS, ...(await readStorageStatus(db, region)) };
       });
     }
 
     if (url.pathname === "/api/youtube/collector-status") {
-      return handleStorageRequest(request, env, async (db) => readCollectorStatus(db));
+      return handleStorageRequest(request, env, ctx, async (db) => readCollectorStatus(db));
     }
 
     if (url.pathname === "/api/youtube/categories") {
@@ -787,6 +829,28 @@ const worker = {
         await pruneSnapshots(env.DB!, 30, env.RADAR_STORAGE_LAYOUT === "packed-v1");
       } catch (error) {
         console.error("Snapshot retention cleanup failed", error);
+      }
+
+      if (env.RADAR_STORAGE_LAYOUT === "packed-v1") {
+        // Advance the materialized baseline only after scope writes settle;
+        // the older complete cohort remains available during partial runs.
+        for (const region of REGIONS) {
+          try {
+            const ready=await rebuildPackedBaseline(env.DB!, region.code, capturedAtSeconds);
+            if(ready) {
+              const feed=await readLatestSignals(env.DB!,region.code,SIGNAL_MAX_AGE_SECONDS,true,Math.floor(capturedAtSeconds/900));
+              if(feed){
+                await storePackedSignalFeed(env.DB!,region.code,feed);
+                console.log("Packed region signal feed refreshed",{region:region.code,scopes:feed.scopeCount,videos:feed.analysisCount,capturedAt:feed.capturedAt});
+              }
+            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            // Collection completion is recorded separately; a read-model
+            // failure cannot undo or hide the safely stored scope data.
+            console.error("Packed baseline refresh failed", region.code, message);
+          }
+        }
       }
     })());
   },
