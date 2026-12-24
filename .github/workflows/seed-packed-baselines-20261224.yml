@@ -1,0 +1,21 @@
+name: Seed packed Radar baseline read model
+on:
+  push:
+    branches: [ops/d1-baseline-seed-20261224]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pulsetube-radar-packed-baseline-seed
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: github.ref == 'refs/heads/ops/d1-baseline-seed-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize only the separately verified packed database
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: python scripts/seed-packed-baselines.py
