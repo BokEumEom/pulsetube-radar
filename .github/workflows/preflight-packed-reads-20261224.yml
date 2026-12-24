@@ -1,0 +1,21 @@
+name: Verify packed Radar reads
+on:
+  push:
+    branches: [ops/d1-packed-reads-20261224]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: radar-packed-read-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/ops/d1-packed-reads-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add packed-only metadata lookup and measure real query budgets
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: python scripts/preflight-packed-reads.py
