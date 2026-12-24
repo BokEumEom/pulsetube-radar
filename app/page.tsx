@@ -603,7 +603,9 @@ function DataStatusControl({ meta, regionLabel, categoryLabel, collectorStatus, 
     ? "D1 이력 저장 활성"
     : collectorState === "unavailable"
       ? "현재 응답만 제공"
-      : "이력 저장 확인 중";
+      : meta?.dataOrigin === "youtube_api"
+        ? "직접 응답 · 예약 수집으로 이력 저장"
+        : "이력 저장 확인 중";
   const collectorDetail = collectorState === "loading"
     ? "수집 상태 확인 중"
     : collectorState === "unavailable"
@@ -855,7 +857,7 @@ function ShareView({ videos, isLive, region, regionLabel }: {
       <section className="chart-box large"><div className="section-head compact"><div><span>CHURN</span><h2>진입 · 이탈</h2></div></div>
         {churnHistory.length?<ResponsiveContainer width="100%" height={330}><BarChart data={churnHistory} margin={{ top:20,right:12,left:-24,bottom:0 }}>
           <CartesianGrid stroke="var(--grid)" vertical={false}/><XAxis dataKey="time" tickLine={false} axisLine={false} stroke="var(--muted-fg)" fontSize={11}/><YAxis allowDecimals={false} tickLine={false} axisLine={false} stroke="var(--muted-fg)" fontSize={11}/><Tooltip contentStyle={{ background:"var(--panel-solid)",border:"1px solid var(--border)",borderRadius:12 }}/><Bar dataKey="entered" name="진입" fill="var(--accent)" radius={[5,5,0,0]}/><Bar dataKey="exited" name="이탈" fill="var(--danger)" radius={[5,5,0,0]}/>
-        </BarChart></ResponsiveContainer>:<div className="snapshot-note"><Database/><strong>{analyticsState==="unavailable"?"D1 연결 필요":"비교 스냅샷 준비 중"}</strong><p>{analyticsState==="unavailable"?"D1 바인딩과 마이그레이션을 적용하면 15분 예약 수집이 시작됩니다.":"두 번째 시간 구간부터 인기 목록의 진입·이탈을 자동 계산합니다."}</p></div>}
+        </BarChart></ResponsiveContainer>:<div className="snapshot-note"><Database/><strong>{analyticsState==="unavailable"?"D1 연결 필요":"비교 스냅샷 준비 중"}</strong><p>{analyticsState==="unavailable"?"D1 바인딩과 마이그레이션을 적용하면 2시간 예약 수집이 시작됩니다.":"두 번째 시간 구간부터 인기 목록의 진입·이탈을 자동 계산합니다."}</p></div>}
       </section>
     </div>
     <section className="brief-panel"><div className="brief-mark"><Radio /></div><div className="brief-main">
@@ -1142,6 +1144,6 @@ export default function Home() {
       <TabsContent value="series" className="tab-content"><SeriesView key={region} videos={allVideos} region={region}/></TabsContent><TabsContent value="share" className="tab-content"><ShareView key={region} videos={allVideos} isLive={isLive} region={region} regionLabel={activeRegion.label}/></TabsContent>
     </Tabs>
     <ThemeDialog open={themeOpen} onOpenChange={setThemeOpen} theme={theme} onTheme={applyTheme}/>
-    <SiteFooter status={isLive?`YouTube Data API v3 · ${activeRegion.label} 현재 인기 영상 · D1 15분 스냅샷`:"실데이터 연결 필요 · 샘플 데이터 미표시"}/>
+    <SiteFooter status={isLive?`YouTube Data API v3 · ${activeRegion.label} 현재 인기 영상 · D1 2시간 스냅샷`:"실데이터 연결 필요 · 샘플 데이터 미표시"}/>
   </div>;
 }

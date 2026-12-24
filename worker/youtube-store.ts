@@ -4,6 +4,8 @@ import {
   type TrendVideoFormat,
 } from "./trend-metrics";
 import { extractKeywordTokens } from "./keyword-metrics";
+import { packRankingRows, type RankingValue } from "./compact-history";
+import { SIGNAL_MAX_AGE_SECONDS, MAX_PRUNE_SNAPSHOTS, MAX_PRUNE_RUNS, normalizeCollectorRunStatus } from "./free-tier-policy";
 
 export type TrendRegion = "KR" | "JP" | "US";
 
@@ -259,7 +261,7 @@ export async function readLatestSnapshot(
 export async function readLatestSignals(
   db: D1Database,
   region: TrendRegion,
-  maxAgeSeconds = 30 * 60,
+  maxAgeSeconds = SIGNAL_MAX_AGE_SECONDS,
 ) {
   const minimumCapturedAt = Math.floor(Date.now() / 1000) - maxAgeSeconds;
   const meta = await db
@@ -269,7 +271,7 @@ export async function readLatestSignals(
        FROM youtube_snapshots
        WHERE region = ? AND captured_at >= ?
        GROUP BY captured_bucket
-       ORDER BY captured_bucket DESC
+       ORDER BY CASE WHEN COUNT(DISTINCT scope) = 9 THEN 0 ELSE 1 END, captured_bucket DESC
        LIMIT 1`,
     )
     .bind(region, minimumCapturedAt)
@@ -406,6 +408,7 @@ export async function saveSnapshot(
     categoryId: string | null;
     capturedAt: number;
     videos: TrendSnapshotVideo[];
+    packed?: boolean;
   },
 ) {
   const capturedBucket = Math.floor(input.capturedAt / SNAPSHOT_INTERVAL_SECONDS);
@@ -498,13 +501,54 @@ export async function saveSnapshot(
       input.videos.length,
     );
 
-  const rankingStatements = calculated.map((item, index) => {
+  const rankingValues: RankingValue[][] = calculated.map((item, index) => {
     const { video, previous } = item;
     const signal = signals[index];
     const delta = previous ? previous.rank - video.rank : null;
     const isNew = Boolean(previousSnapshot && !previous);
 
-    return db
+    return [
+        snapshotId,
+        video.id,
+        video.rank,
+        previous?.rank ?? null,
+        delta,
+        isNew ? 1 : 0,
+        video.views,
+        video.likes,
+        item.viewsPerHour,
+        previous?.views_per_hour ?? 0,
+        item.acceleration,
+        item.sampleCount,
+        signal.velocityPercentile,
+        signal.accelerationPercentile,
+        signal.momentumScore,
+        signal.breakoutStatus,
+        video.durationSeconds,
+        video.videoFormat,
+        signal.formatPopulationSize,
+        video.title,
+        video.channel,
+        video.categoryId,
+        video.category,
+        video.thumbnail,
+        video.description,
+        JSON.stringify(video.tags),
+        Number.isFinite(item.publishedAt) ? item.publishedAt : null,
+    ];
+  });
+
+  if (input.packed) {
+    const packed = await packRankingRows(rankingValues);
+    const seenDay = Math.floor(input.capturedAt / 86400);
+    const payload = JSON.stringify(packed.rows);
+    if (new TextEncoder().encode(payload).byteLength > 1_900_000) throw new Error("Packed ranking payload exceeds D1 safe row size");
+    const metadataStatements = packed.metadata.map((m) => db.prepare(`INSERT INTO youtube_video_metadata (id, metadata_json, seen_day) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET seen_day=excluded.seen_day WHERE excluded.seen_day > youtube_video_metadata.seen_day`).bind(m.id, m.json, seenDay));
+    await db.batch([snapshotStatement, ...metadataStatements, db.prepare(`INSERT INTO youtube_snapshot_payloads (snapshot_id, rows_json) VALUES (?, ?)
+      ON CONFLICT(snapshot_id) DO UPDATE SET rows_json=excluded.rows_json`).bind(snapshotId, payload)]);
+  } else {
+    const rankingStatements = rankingValues.map((values) => db
       .prepare(
         `INSERT INTO youtube_rankings
            (snapshot_id, video_id, rank, previous_rank, delta, is_new, views,
@@ -541,38 +585,9 @@ export async function saveSnapshot(
            tags_json = excluded.tags_json,
            published_at = excluded.published_at`,
       )
-      .bind(
-        snapshotId,
-        video.id,
-        video.rank,
-        previous?.rank ?? null,
-        delta,
-        isNew ? 1 : 0,
-        video.views,
-        video.likes,
-        item.viewsPerHour,
-        previous?.views_per_hour ?? 0,
-        item.acceleration,
-        item.sampleCount,
-        signal.velocityPercentile,
-        signal.accelerationPercentile,
-        signal.momentumScore,
-        signal.breakoutStatus,
-        video.durationSeconds,
-        video.videoFormat,
-        signal.formatPopulationSize,
-        video.title,
-        video.channel,
-        video.categoryId,
-        video.category,
-        video.thumbnail,
-        video.description,
-        JSON.stringify(video.tags),
-        Number.isFinite(item.publishedAt) ? item.publishedAt : null,
-      );
-  });
-
-  await db.batch([snapshotStatement, ...rankingStatements]);
+      .bind(...values));
+    await db.batch([snapshotStatement, ...rankingStatements]);
+  }
   const saved = await readLatestSnapshot(db, input.region, input.scope);
   return saved?.videos ?? input.videos;
 }
@@ -1026,14 +1041,14 @@ export async function readCollectorStatus(db: D1Database) {
     latestRun: latest ? {
       id: latest.id,
       trigger: latest.trigger,
-      status: latest.status,
+      status: normalizeCollectorRunStatus(latest.status, latest.started_at),
       startedAt: new Date(latest.started_at * 1000).toISOString(),
       completedAt: latest.completed_at ? new Date(latest.completed_at * 1000).toISOString() : null,
       scopesTotal: latest.scopes_total,
       scopesSucceeded: latest.scopes_succeeded,
       videosCollected: latest.videos_collected,
       quotaUnits: latest.quota_units,
-      errorSummary: latest.error_summary,
+      errorSummary: latest.error_summary ?? (normalizeCollectorRunStatus(latest.status, latest.started_at) === "failed" && latest.status === "running" ? "Collector did not finish within 30 minutes; completion unconfirmed" : null),
     } : null,
     lastSuccessAt: lastSuccess?.completed_at
       ? new Date(lastSuccess.completed_at * 1000).toISOString()
@@ -1041,10 +1056,31 @@ export async function readCollectorStatus(db: D1Database) {
   };
 }
 
-export async function pruneSnapshots(db: D1Database, retentionDays = 30) {
+export async function pruneSnapshots(db: D1Database, retentionDays = 30, packed = false) {
   const cutoff = Math.floor(Date.now() / 1000) - retentionDays * 24 * 3600;
   await db.batch([
-    db.prepare("DELETE FROM youtube_snapshots WHERE captured_at < ?").bind(cutoff),
-    db.prepare("DELETE FROM youtube_collector_runs WHERE started_at < ?").bind(cutoff),
+    db.prepare("DELETE FROM youtube_snapshots WHERE id IN (SELECT id FROM youtube_snapshots WHERE captured_at < ? ORDER BY captured_at ASC LIMIT ?)").bind(cutoff, MAX_PRUNE_SNAPSHOTS),
+    db.prepare("DELETE FROM youtube_collector_runs WHERE id IN (SELECT id FROM youtube_collector_runs WHERE started_at < ? ORDER BY started_at ASC LIMIT ?)").bind(cutoff, MAX_PRUNE_RUNS),
   ]);
+  if (packed) {
+    // Compact DB only: retain latest real observation per scope/hour after 24h.
+    // Never run this on the original legacy DB or shorten its 30-day window.
+    const detailCutoff = Math.floor(Date.now() / 1000) - 86400;
+    await db.batch([
+      db.prepare(`DELETE FROM youtube_snapshots WHERE id IN (
+        SELECT older.id FROM youtube_snapshots older
+        WHERE older.captured_at < ? AND EXISTS (
+          SELECT 1 FROM youtube_snapshots newer
+          WHERE newer.region=older.region AND newer.scope=older.scope
+            AND newer.captured_at > older.captured_at
+            AND newer.captured_at < (CAST(older.captured_at / 3600 AS INTEGER) + 1) * 3600
+        ) ORDER BY older.captured_at LIMIT ?)`).bind(detailCutoff, MAX_PRUNE_SNAPSHOTS),
+      // A metadata version seen earlier than the oldest retained snapshot is
+      // unreferenced; retain one UTC day guard band and bound cleanup.
+      db.prepare(`DELETE FROM youtube_video_metadata WHERE id IN (
+        SELECT id FROM youtube_video_metadata WHERE seen_day <
+          (SELECT CAST(MIN(captured_at) / 86400 AS INTEGER) - 1 FROM youtube_snapshots)
+          ORDER BY seen_day LIMIT 100)`) ,
+    ]);
+  }
 }
