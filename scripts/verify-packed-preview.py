@@ -76,14 +76,21 @@ url=urllib.parse.urlsplit(preview)
 if url.scheme!="https" or not url.hostname.endswith("-pulsetube-radar.bokmail83.workers.dev") or url.path not in ("","/"):
  raise RuntimeError("Exact verified build preview URL unavailable")
 prefix=url.hostname.split("-")[0]
-if not re.fullmatch(r"[0-9a-f]{8}",prefix):raise RuntimeError("Unexpected preview version prefix")
-versions=api("GET",f"/workers/scripts/{NAME}/versions?per_page=100")
-if isinstance(versions,dict):versions=versions.get("items",[])
-match=[v for v in versions if v.get("id","").startswith(prefix)]
-if len(match)!=1:raise RuntimeError("Preview version not uniquely identified")
-version=api("GET",f"/workers/scripts/{NAME}/versions/"+match[0]["id"])
-if db_binding(version)!=target or layout(version)!="packed-v1":raise RuntimeError("Preview version does not bind packed DB and layout")
-print("VERIFIED_PREVIEW",json.dumps({"url":preview,"production_legacy":True,"preview_packed_binding":True,"preview_layout":layout(version)}),flush=True)
+version_verified=False
+if re.fullmatch(r"[0-9a-f]{8}",prefix):
+ versions=api("GET",f"/workers/scripts/{NAME}/versions?per_page=100")
+ if isinstance(versions,dict):versions=versions.get("items",[])
+ match=[v for v in versions if v.get("id","").startswith(prefix)]
+ if len(match)!=1:raise RuntimeError("Preview version not uniquely identified")
+ version=api("GET",f"/workers/scripts/{NAME}/versions/"+match[0]["id"])
+ if db_binding(version)!=target or layout(version)!="packed-v1":raise RuntimeError("Preview version does not bind packed DB and layout")
+ version_verified=True
+elif url.hostname!=BRANCH.replace("/","-")+"-pulsetube-radar.bokmail83.workers.dev":
+ raise RuntimeError("Unexpected exact-branch preview alias")
+# Legacy Workers Builds may return a verified branch alias, not the version UUID.
+# The target inventory and packed-only validation response below prove actual
+# DB and runtime branch in that case, with no writes and no expensive bad query.
+print("VERIFIED_PREVIEW_BUILD",json.dumps({"url":preview,"production_legacy":True,"version_id_binding_verified":version_verified}),flush=True)
 expected=query(target,"SELECT region,COUNT(*) n,MAX(captured_at) captured FROM youtube_snapshots GROUP BY region")
 for row in expected:
  result=public(preview,"/api/youtube/storage-status?region="+row["region"])
@@ -93,6 +100,8 @@ real=query(target,"""SELECT r.video_id FROM youtube_snapshots s JOIN youtube_ran
 WHERE s.region='KR' AND s.scope='all' AND s.id=(SELECT id FROM youtube_snapshots WHERE region='KR' AND scope='all' ORDER BY captured_bucket DESC LIMIT 1) ORDER BY r.rank LIMIT 1""")
 history=public(preview,"/api/youtube/history?region=KR&hours=720&videoId="+urllib.parse.quote(real[0]["video_id"]))
 if not history.get("points"):raise RuntimeError("Preview historical data missing")
+probe=public(preview,"/api/youtube/history?region=KR&hours=25&videoId=invalidvideo",400)
+if probe.get("code")!="invalid_request" or probe.get("error")!="지원하지 않는 분석 기간입니다.":raise RuntimeError("Packed-only request path was not selected")
 signal=public(preview,"/api/youtube/signals?region=KR")
 gate=public(preview,"/api/youtube/opportunities",403)
-print("PREVIEW_APIS",json.dumps({"history_points":len(history["points"]),"signals_captured_at":signal.get("capturedAt"),"opportunity_policy_gate":gate.get("status")==403 and gate.get("code")=="analytics_approval_required","preview_read_only_verified":True}),flush=True)
+print("PREVIEW_APIS",json.dumps({"history_points":len(history["points"]),"signals_captured_at":signal.get("capturedAt"),"opportunity_policy_gate":gate.get("status")==403 and gate.get("code")=="analytics_approval_required","preview_read_only_verified":True,"packed_layout_probe":True}),flush=True)
