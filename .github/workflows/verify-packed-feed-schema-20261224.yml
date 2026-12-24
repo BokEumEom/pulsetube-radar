@@ -1,0 +1,17 @@
+name: Prepare packed Radar signal feed
+on:
+  push:
+    branches: [ops/d1-packed-feed-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/ops/d1-packed-feed-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare feed read model on recovery DB only and measure optimized churn
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: python scripts/verify-packed-feed-schema.py
