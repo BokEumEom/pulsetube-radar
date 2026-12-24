@@ -29,16 +29,19 @@ test('navigation pins discovery and only the tabs scroll on small screens',()=>{
   assert.match(mobile,/\.radar-header \.radar-discovery-trigger\{justify-self:end/);
 });
 
-test('lead video uses compact editorial media and retains facts, actions, trust notice and metrics',()=>{
-  const start=page.indexOf('<section className="hero editorial-hero">');
+test('lead video keeps the original full-width poster and retains facts, actions, trust notice and metrics',()=>{
+  const start=page.indexOf('<section className="hero">');
   const end=page.indexOf('</section>',start);
   const hero=page.slice(start,end);
   assert.ok(start>=0&&end>start);
-  for(const phrase of ['video.title','video.description','video.aiNote','video.channel','fmt(video.views)','fmt(video.likes)','velocityText(video, true)','video.id','className="hero-visual"','className="hero-image"','className="primary-action"'])assert.ok(hero.includes(phrase),phrase);
-  assert.doesNotMatch(hero,/hero-wash/);
-  assert.match(css,/\.trend-app \.hero\.editorial-hero\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(0,1\.05fr\)/);
-  assert.match(css,/\.trend-app \.editorial-hero \.hero-visual\{[^}]*aspect-ratio:16\/9/);
-  assert.match(css,/\.trend-app \.editorial-hero \.hero-visual\{grid-row:1/);
+  for(const phrase of ['video.title','video.description','video.aiNote','video.channel','fmt(video.views)','fmt(video.likes)','velocityText(video, true)','video.id','className="hero-image"','className="hero-wash"','className="primary-action"'])assert.ok(hero.includes(phrase),phrase);
+  assert.doesNotMatch(hero,/editorial-hero|hero-visual/);
+  assert.doesNotMatch(css,/\.editorial-hero/);
+  // The production feature visual stays at least 450px on desktop and 440px on phones.
+  assert.match(css,/\.trend-app \.hero\{min-height:450px\}/);
+  assert.match(css,/\.trend-app \.hero\{min-height:440px\}/);
+  assert.match(css,/\.hero-image\{inset:0!important;width:100%!important/);
+  assert.match(css,/\.trend-app \.hero-image\{height:64%\}/);
   assert.ok(page.includes('<DataStatusAlert freshness={dataFreshness}'));
   assert.ok(page.includes('className="snapshot-brief"'));
 });

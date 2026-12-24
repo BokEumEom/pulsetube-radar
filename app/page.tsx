@@ -529,7 +529,9 @@ function Hero({ video, isSelection, isSignalLead, onClear, scopeLabel, regionLab
   scopeLabel?: string;
   regionLabel: string;
 }) {
-  return <section className="hero editorial-hero">
+  return <section className="hero">
+    <img className="hero-image" src={`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`} alt="" />
+    <div className="hero-wash" />
     <div className="hero-copy">
       <div className="eyebrow"><span>{isSelection ? `현재 ${video.rank}위` : scopeLabel ? `${scopeLabel} 1위` : isSignalLead ? `초기 신호 · 현재 ${video.rank}위` : `지금 ${regionLabel} 1위`}</span>
         <span className="category-chip">{video.category}</span>{video.isNew && <span className="new-chip">오늘 첫 진입</span>}<BreakoutBadge video={video}/>{isSignalLead && <ConfidenceBadge video={video}/>}
@@ -542,10 +544,7 @@ function Hero({ video, isSelection, isSignalLead, onClear, scopeLabel, regionLab
         {isSelection && <button className="secondary-action" onClick={onClear}><ArrowLeft /> 목록으로</button>}
       </div>
     </div>
-    <div className="hero-visual">
-      <img className="hero-image" src={`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`} alt="" />
-      <div className="live-pill"><span /> {isSignalLead ? "측정 신호" : "YouTube 현재 인기"}</div>
-    </div>
+    <div className="live-pill"><span /> {isSignalLead ? "측정 신호" : "YouTube 현재 인기"}</div>
   </section>;
 }
 
