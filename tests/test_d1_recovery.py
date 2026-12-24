@@ -44,6 +44,13 @@ class RecoveryTest(unittest.TestCase):
             self.assertEqual(module.counts(restored),report)
             self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0],"ok")
             restored.close()
+    def test_backup_is_persisted_before_compaction(self):
+        wf=(ROOT/'.github/workflows/d1-recovery-20261224.yml').read_text()
+        self.assertLess(wf.index('Persist only encrypted backup'),wf.index('Compact verified backup'))
+        self.assertLess(wf.index('Compact verified backup'),wf.index('Create and verify separate packed D1'))
+        self.assertEqual(module.compaction_error(ValueError('Snapshot abc item count mismatch')),'snapshot-incomplete')
+        self.assertEqual(module.compaction_error(sqlite3.OperationalError('no such column: sensitive')),'schema-column-missing')
+        self.assertEqual(module.compaction_error(ValueError('unknown sensitive details')),'unexpected-value-error')
     def test_workflow_scope_and_no_unencrypted_upload(self):
         workflow=(ROOT/'.github/workflows/d1-recovery-20261224.yml').read_text()
         self.assertIn('branches: ["ops/d1-recovery-run-20261224"]',workflow)

@@ -190,12 +190,13 @@ def backup_archive(source,work,now):
         with gzip.open(work/"radar-backup.sql.gz","wt",encoding="utf-8") as f:
             for line in c.iterdump():f.write(line+"\n")
         backup_count=c.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]
+        backup_rankings=c.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]
     # Verify the exact backup archive can be restored before publishing ciphertext.
     with gzip.open(work/"radar-backup.sql.gz","rb") as z,(work/"backup-restore.sql").open("xb") as output:
         shutil.copyfileobj(z,output)
     restore(work/"backup-restore.sql",work/"backup-restore.sqlite")
     with connect_ro(work/"backup-restore.sqlite") as restored:
-        if restored.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or restored.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]!=backup_count:
+        if restored.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or restored.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]!=backup_count or restored.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]!=backup_rankings:
             raise ValueError("Durable backup restore verification failed")
     encrypt(work/"radar-backup.sql.gz",work/"radar-backup.sql.gz.cms")
     return backup_count
@@ -210,24 +211,60 @@ def prepare(work):
     original=verify_source(work/"legacy.sqlite")
     now=int(time.time())
     print("Source export restored; complete schema and 27-scope history verified.")
-    run_quiet(["python3",str(ROOT/"scripts/compact-history.py"),str(work/"legacy.sqlite"),str(work/"compact.sqlite"),"--now",str(now)])
+    backup_count=backup_archive(work/"legacy.sqlite",work,now)
+    meta={"source_id":source["uuid"],"source_file_size":source["file_size"],"source_export_sha256":file_hash(dump),
+          "source":original,"backup_sha256":file_hash(work/"radar-backup.sql.gz.cms"),"backup_snapshots":backup_count,
+          "backup_cutoff":now-29*86400,"captured_at":now}
+    (work/"manifest.json").write_text(json.dumps(meta))
+    encrypt(work/"manifest.json",work/"radar-manifest.json.cms")
+    print(f"Verified independent encrypted backup: {backup_count:,} snapshots.")
+
+def compaction_error(error):
+    message=str(error).lower()
+    if isinstance(error,sqlite3.Error):
+        if "no such column" in message:return "schema-column-missing"
+        if "no such table" in message:return "schema-table-missing"
+        if "constraint" in message:return "schema-constraint"
+        if "database or disk is full" in message:return "local-disk-full"
+        return "sqlite-error"
+    if isinstance(error,ValueError):
+        for fragment,label in (
+            ("item count mismatch","snapshot-incomplete"),
+            ("round-trip mismatch","metric-roundtrip-mismatch"),
+            ("packed row too large","packed-row-too-large"),
+            ("no snapshots selected","no-snapshots"),
+            ("quick_check failed","source-quick-check-failure"),
+            ("invalid foreign keys","destination-fk-failure"),
+            ("integrity check failed","destination-integrity-failure"),
+        ):
+            if fragment in message:return label
+        return "unexpected-value-error"
+    return "unexpected-compaction-error"
+
+def compact_verified(work):
+    meta=json.loads((work/"manifest.json").read_text())
+    if file_hash(work/"source.sql")!=meta["source_export_sha256"] or file_hash(work/"radar-backup.sql.gz.cms")!=meta["backup_sha256"]:
+        raise ValueError("Verified source or backup checksum mismatch")
+    # Execute the exact tested conversion in-process, capturing only fixed diagnostic categories.
+    import importlib.util
+    spec=importlib.util.spec_from_file_location("compact_history",ROOT/"scripts/compact-history.py")
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        module.compact(work/"legacy.sqlite",work/"compact.sqlite",meta["captured_at"])
+    except Exception as error:
+        raise ValueError("Compaction stopped: "+compaction_error(error)) from None
     size=(work/"compact.sqlite").stat().st_size
     if size>MAX_DB:raise ValueError("Packed database exceeds conservative 350 MB target")
     expected=dump_compact(work/"compact.sqlite",work/"compact.sql")
-    # Validate exact import SQL separately from the packed file.
     restore(work/"compact.sql",work/"import-check.sqlite")
     with connect_ro(work/"import-check.sqlite") as c:
         if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or counts(c)!=expected:
             raise ValueError("Compact SQL restore differs from verified compact DB")
         if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ValueError("Compact SQL FK failure")
-    backup_count=backup_archive(work/"legacy.sqlite",work,now)
-    meta={"source_id":source["uuid"],"source_file_size":source["file_size"],"source_export_sha256":file_hash(dump),
-          "source":original,"compact_bytes":size,"compact":expected,"compact_sql_sha256":file_hash(work/"compact.sql"),
-          "backup_sha256":file_hash(work/"radar-backup.sql.gz.cms"),"backup_snapshots":backup_count,
-          "backup_cutoff":now-29*86400,"captured_at":now}
+    meta.update(compact_bytes=size,compact=expected,compact_sql_sha256=file_hash(work/"compact.sql"))
     (work/"manifest.json").write_text(json.dumps(meta))
-    encrypt(work/"manifest.json",work/"radar-manifest.json.cms")
-    print(f"Verified packed file: {size:,} bytes; {expected['snapshots']:,} snapshots; {expected['rankings']:,} ranking rows. Encrypted backup prepared.")
+    print(f"Verified packed file: {size:,} bytes; {expected['snapshots']:,} snapshots; {expected['rankings']:,} ranking rows.")
 
 def upload_sql(url,path):
     if urllib.parse.urlsplit(url).scheme!="https":raise ValueError("Invalid signed import upload")
@@ -297,11 +334,12 @@ def stage(work):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("phase",choices=["prepare","stage"])
+    parser.add_argument("phase",choices=["prepare","compact","stage"])
     parser.add_argument("--work",required=True,type=Path)
     args=parser.parse_args()
     try:
         if args.phase=="prepare":prepare(args.work)
+        elif args.phase=="compact":compact_verified(args.work)
         else:stage(args.work)
     except Exception as e:
         # No arbitrary dump, signed URL, traceback or server-supplied data in public logs.

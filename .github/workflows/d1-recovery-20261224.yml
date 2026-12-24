@@ -39,6 +39,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           compression-level: 0
+      - name: Compact verified backup
+        run: |
+          umask 077
+          python3 scripts/d1-recovery.py compact --work "$RUNNER_TEMP/radar-recovery"
       - name: Create and verify separate packed D1 without switching live binding
         env:
           CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
