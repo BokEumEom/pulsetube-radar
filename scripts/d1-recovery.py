@@ -79,12 +79,30 @@ def export_url(call,source_id,pause=time.sleep):
     path=f"/{source_id}/export"
     result=call("POST",path,{"output_format":"polling","dump_options":{"compatibility":"sqlite3_cli_only","tables":LEGACY_TABLES}})
     for attempt in range(240):
-        if result.get("status")=="complete" and result.get("success") is True:
+        if result.get("status")=="complete" and result.get("success") is not False:
             url=(result.get("result") or {}).get("signed_url","")
             if urllib.parse.urlparse(url).scheme!="https": raise ValueError("Missing valid export download")
             return url
-        if result.get("status")!="active" or result.get("success") is not True or not result.get("at_bookmark"):
-            raise ValueError("D1 export did not complete")
+        if result.get("status")!="active" or result.get("success") is False or not result.get("at_bookmark"):
+            status=result.get("status")
+            status=status if status in ("active","complete","error") else "missing-or-unrecognized"
+            inner=result.get("success")
+            outcome="true" if inner is True else "false" if inner is False else "missing"
+            # Cloudflare documents the inner success field as optional.
+            # Never publish raw remote messages, bookmarks or URLs in public CI.
+            error=str(result.get("error") or "").lower()
+            reason="unspecified"
+            for label,terms in (
+                ("timeout",("timeout","timed out","time limit","cpu time")),
+                ("quota-or-size",("quota","maximum db size","maximum database size","too large","size limit")),
+                ("cancelled",("cancelled","canceled","aborted")),
+                ("table-or-schema",("no such table","schema","unknown table")),
+                ("permission",("permission","authorization","unauthorized")),
+                ("busy",("busy","overload","too many requests")),
+            ):
+                if any(term in error for term in terms):
+                    reason=label;break
+            raise ValueError(f"D1 export did not complete: status={status}, inner_success={outcome}, bookmark_present={bool(result.get('at_bookmark'))}, reason={reason}, poll={attempt+1}")
         bookmark=result["at_bookmark"]
         pause(2)
         result=call("POST",path,{"output_format":"polling","current_bookmark":bookmark})

@@ -20,6 +20,12 @@ class RecoveryTest(unittest.TestCase):
             return {'success':True,'status':'active','at_bookmark':'b1'} if len(calls)==1 else {'success':True,'status':'complete','result':{'signed_url':'https://example.test/private'}}
         self.assertEqual(module.export_url(api,'xyz',pause=lambda _:None),'https://example.test/private')
         self.assertEqual(calls,[{'output_format':'polling','dump_options':{'compatibility':'sqlite3_cli_only','tables':module.LEGACY_TABLES}},{'output_format':'polling','current_bookmark':'b1'}])
+    def test_optional_inner_success_and_sanitized_export_error(self):
+        replies=iter([{'status':'active','at_bookmark':'b1'},{'status':'complete','result':{'signed_url':'https://example.test/private'}}])
+        self.assertEqual(module.export_url(lambda *args: next(replies),'xyz',pause=lambda _:None),'https://example.test/private')
+        with self.assertRaisesRegex(ValueError, 'status=error.*reason=timeout') as caught:
+            module.export_url(lambda *args: {'status':'error','success':False,'error':'timed out; sensitive-value'},'xyz',pause=lambda _:None)
+        self.assertNotIn('sensitive-value',str(caught.exception))
     def test_dump_is_verified_and_has_parent_before_payload(self):
         with tempfile.TemporaryDirectory() as d:
             source=Path(d)/'packed.sqlite';out=Path(d)/'compact.sql'
