@@ -558,7 +558,7 @@ function DataUnavailableHero({ loading, error, refreshing, onRetry, regionLabel 
   return <section className="hero empty-hero">
     <div className="empty-hero-copy">
       <span className="empty-icon">{loading ? <RefreshCw className="spin"/> : <AlertTriangle/>}</span>
-      <div><span className="dialog-kicker">YOUTUBE LIVE DATA</span>
+      <div><span className="dialog-kicker">현재 인기 영상</span>
         <h1>{loading ? "실시간 인기 영상을 연결하는 중" : "실데이터를 불러오지 못했습니다"}</h1>
         <p>{loading ? `${regionLabel} 인기 영상과 수집 상태를 확인하고 있습니다.` : error ?? "YouTube API와 Cloudflare 런타임 설정을 확인해 주세요."}</p>
         {!loading && <button className="primary-action" onClick={onRetry} disabled={refreshing}><RefreshCw className={refreshing ? "spin" : ""}/>{refreshing ? "다시 확인 중" : "다시 확인"}</button>}
@@ -1114,7 +1114,7 @@ export default function Home() {
   return <div className="trend-app" data-theme={theme}>
     <Tabs value={activeTab} onValueChange={setActiveTab} className="app-tabs">
       <header className="topbar">
-        <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span><b>PULSETUBE</b><small>RADAR</small></span></button>
+        <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
         <nav className="primary-nav" aria-label="서비스 메뉴"><TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList><a className="top-discovery" href="/opportunities">콘텐츠 탐색 <ArrowRight aria-hidden="true"/></a></nav>
         <div className="region-switch" aria-label="분석 국가 선택">
           {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} onClick={() => selectRegion(item.code)}>{item.label}</button>)}

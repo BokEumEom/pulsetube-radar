@@ -123,3 +123,20 @@
 .trend-app .hero{min-height:440px}.trend-app .hero-copy{padding-top:210px;padding-bottom:35px}.trend-app .hero h1{font-size:34px}.trend-app .hero-image{height:64%}.trend-app .subpage{padding-top:27px}}
 @media(prefers-reduced-motion:reduce){.primary-nav *, .discovery-launch *{transition:none!important;animation:none!important}}
 @media(max-width:780px){.primary-nav .top-discovery{order:-1;flex:none}.primary-nav .top-tabs{overflow-x:auto}}
+/* Consistent, visible brand and balanced shortcuts across the whole row. */
+@media(min-width:1101px){
+ .trend-app .topbar .brand{min-width:0;flex:none;gap:9px}
+ .trend-app .topbar .brand .brand-wordmark{display:flex;flex-direction:row;gap:4px;align-items:center;font-size:15px;font-weight:650;letter-spacing:0}
+ .trend-app .topbar .brand .brand-wordmark b{font-size:15px;font-weight:650;letter-spacing:0;color:var(--accent)}
+}
+@media(min-width:781px){
+ .discovery-launch .opp-home-entry{width:clamp(170px,19vw,250px)}
+ .discovery-launch .discovery-shortcuts{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;justify-content:stretch}
+ .discovery-launch .discovery-shortcuts a{justify-content:space-between}
+ .discovery-launch .discovery-shortcuts a:first-child{border-left:1px solid var(--border)}
+}
+.trend-app .empty-hero{min-height:300px;background:var(--bg2);padding:36px 24px}
+.trend-app .empty-hero-copy{grid-template-columns:40px minmax(0,1fr);gap:16px;padding:18px;width:min(720px,100%);border-radius:7px;background:var(--bg2);backdrop-filter:none}
+.trend-app .empty-hero-copy .empty-icon{width:40px;height:40px;border-radius:5px;background:var(--panel-solid)}
+.trend-app .empty-hero-copy h1{font-size:clamp(24px,3vw,32px);letter-spacing:-.025em;line-height:1.25}
+@media(max-width:780px){.trend-app .empty-hero{min-height:240px;padding:24px 14px}.trend-app .empty-hero-copy{padding:12px}}
