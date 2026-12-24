@@ -28,17 +28,19 @@ test("labels whether trending data came directly from YouTube or a D1 snapshot",
   assert.match(worker, /"youtube_api"/);
 });
 
-test("home opportunity link and the four snapshot metrics never use negative margin", () => {
-  const insightRules = [...css.matchAll(/\.insight-band\s*\{([^}]+)\}/g)].map(match => match[1]);
+test("single discovery entry and the four snapshot metrics never use negative margin", () => {
+  const insightRules = [...css.matchAll(/\.snapshot-brief(?:-[^\s{]+)?(?:[^{}]*)\{([^}]+)\}/g)].map(match => match[1]);
   assert.ok(insightRules.length >= 2);
   for (const rule of insightRules) {
     assert.doesNotMatch(rule, /(?:^|;)\s*margin(?:-top)?\s*:\s*-/);
   }
-  assert.match(css, /\.insight-band\{[^}]*margin:0 auto 32px/);
-  assert.match(css, /\.insight-band\{[^}]*margin:0 auto 24px/);
-  const entry = css.match(/\.opp-home-entry\{([^}]+)\}/)?.[1] ?? "";
-  assert.match(entry, /margin:18px auto 12px/);
-  assert.match(entry, /background:transparent/);
-  assert.match(css, /\.insight-band>div\{[^}]*border-right:1px solid var\(--border\)/);
-  assert.match(page, /className="opp-home-entry" href="\/opportunities"/);
+  assert.match(css, /\.snapshot-brief\{[^}]*margin:0 0 24px/);
+  assert.match(css, /\.snapshot-brief\{[^}]*margin-bottom:21px/);
+  const entry = css.match(/\.radar-header \.radar-discovery-trigger\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(entry);
+  assert.doesNotMatch(entry, /(?:^|;)\s*margin(?:-top)?\s*:\s*-/);
+  assert.match(entry, /background:none/);
+  assert.match(css, /\.snapshot-brief-details>div\{[^}]*border-inline-start:1px solid var\(--border\)/);
+  assert.match(page, /className="radar-discovery-trigger"/);
+  assert.doesNotMatch(page, /className="(?:opp-home-entry|discovery-launch|top-discovery)"/);
 });

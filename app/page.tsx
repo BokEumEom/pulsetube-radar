@@ -6,8 +6,8 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  Activity, AlertTriangle, ArrowLeft, BarChart3, Check, ChevronLeft, ChevronRight,
-  Clock3, Database, Flame, Palette, Play, Radio, RefreshCw, Search, ArrowRight,
+  Activity, AlertTriangle, ArrowLeft, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight,
+  Clock3, Database, Palette, Play, Radio, RefreshCw, Search,
   TrendingUp, Users,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -29,10 +29,10 @@ import { DISCOVERY_SECTIONS, discoveryHref, RADAR_HOME_TABS, radarHomeTab } from
 
 type TrendRegion = "KR" | "JP" | "US";
 
-const TREND_REGIONS: ReadonlyArray<{ code: TrendRegion; label: string }> = [
-  { code: "KR", label: "대한민국" },
-  { code: "JP", label: "일본" },
-  { code: "US", label: "미국" },
+const TREND_REGIONS: ReadonlyArray<{ code: TrendRegion; label: string; shortLabel: string }> = [
+  { code: "KR", label: "대한민국", shortLabel: "한국" },
+  { code: "US", label: "미국", shortLabel: "미국" },
+  { code: "JP", label: "일본", shortLabel: "일본" },
 ];
 
 type TrendingApiResponse = {
@@ -1113,24 +1113,41 @@ export default function Home() {
   const heroVideo = selected ?? (activeCategory ? visibleVideos[0] : leadSignal) ?? visibleVideos[0] ?? allVideos[0];
   return <div className="trend-app" data-theme={theme}>
     <Tabs value={activeTab} onValueChange={setActiveTab} className="app-tabs">
-      <header className="topbar">
-        <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
-        <nav className="primary-nav" aria-label="서비스 메뉴"><TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList><a className="top-discovery" href="/opportunities">콘텐츠 탐색 <ArrowRight aria-hidden="true"/></a></nav>
-        <div className="region-switch" aria-label="분석 국가 선택">
-          {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} onClick={() => selectRegion(item.code)}>{item.label}</button>)}
+      <header className="topbar radar-header">
+        <div className="radar-context-row">
+          <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
+          <div className="radar-market-control">
+            <span className="radar-market-label" aria-hidden="true">분석 국가</span>
+            <div className="region-switch" role="group" aria-label="분석 국가 선택">
+              {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} aria-pressed={region === item.code} aria-label={item.label} onClick={() => selectRegion(item.code)}>{item.shortLabel}</button>)}
+            </div>
+          </div>
+          <div className="radar-header-controls" role="group" aria-label="데이터 상태 및 화면 도구">
+            <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/>
+            <div className="top-actions">
+              <button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button>
+              <button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button>
+            </div>
+          </div>
         </div>
-        <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/><div className="top-actions"><button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button><button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button></div>
+        <nav className="primary-nav radar-service-nav" aria-label="서비스 메뉴">
+          <TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList>
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className="radar-discovery-trigger">콘텐츠 탐색<ChevronDown aria-hidden="true"/></button>
+            </PopoverTrigger>
+            <PopoverContent className="trend-app radar-discovery-popover" data-theme={theme} align="end" sideOffset={7} collisionPadding={12} aria-label="콘텐츠 탐색 유형">
+              <div className="radar-discovery-heading"><strong>콘텐츠 탐색</strong><small>한국·일본·미국 비교</small></div>
+              <ul>{DISCOVERY_SECTIONS.map(item=><li key={item.id}><a href={discoveryHref(item.id)}><span>{item.label}</span><ChevronRight aria-hidden="true"/></a></li>)}</ul>
+            </PopoverContent>
+          </Popover>
+        </nav>
       </header>
       <TabsContent value="home" className="tab-content">
-        <section className="discovery-launch" aria-label="콘텐츠 탐색 바로가기">
-          <a className="opp-home-entry" href="/opportunities"><span><b>콘텐츠 기회 탐색</b><small>한국·일본·미국 비교</small></span><ArrowRight aria-hidden="true"/></a>
-          <nav className="discovery-shortcuts" aria-label="탐색 유형">{DISCOVERY_SECTIONS.map(item=><a key={item.id} href={discoveryHref(item.id)}>{item.label}<ChevronRight aria-hidden="true"/></a>)}</nav>
-        </section>
         {heroVideo ? <Hero video={heroVideo} isSelection={Boolean(selected)} isSignalLead={isSignalLead} onClear={()=>setSelected(null)} scopeLabel={categoryVideos ? activeCategory?.label : undefined} regionLabel={activeRegion.label}/> : <DataUnavailableHero loading={dataLoading} error={dataError} refreshing={refreshing} onRetry={()=>void refresh()} regionLabel={activeRegion.label}/>}
         <DataStatusAlert freshness={dataFreshness} collectorStatus={collectorStatus} onRetry={()=>void refresh()}/>
 
         {selected&&<HistoryPanel video={selected} region={region}/>}
-        {metricVideos.length>0&&<section className="insight-band" aria-label="현재 스냅샷"><div><Flame/><span>음악 비중</span><b>{musicShare}%</b><em>현재</em></div><div><TrendingUp/><span>{(fastestAcceleration?.sampleCount ?? 1)>=3?"최대 조회 가속":"조회 속도"}</span><b>{(fastestAcceleration?.sampleCount ?? 1)>=3?accelerationText(fastestAcceleration):`${fmt(fastest.velocity)}/시`}</b></div><div><Radio/><span>가장 많은 분야</span><b>{dominantCategory}</b></div><div><Database/><span>{activeCategory?"현재 분석 대상":"통합 신호 분석"}</span><b>{activeCategory?metricVideos.length:(signalFeed?.analysisCount??metricVideos.length)}개 영상</b><em>{!activeCategory&&signalFeed?`${signalFeed.scopeCount}개 범위`:"현재 피드"}</em></div></section>}
         <div className="home-layout"><aside className="sidebar"><button className={focus===null&&!activeCategory?"active":""} onClick={showHome}><span>⌂</span> 홈</button>
           {groups.map((group)=>{const groupRows=baseRows.filter((row)=>row.group===group);if(!groupRows.length)return null;return <Fragment key={group}><h3>{group}</h3>{groupRows.map((row)=><button key={row.id} className={!activeCategory&&focus===row.id?"active":""} onClick={()=>selectRow(row.id)}>{row.label}</button>)}</Fragment>})}
           <h3>분야</h3>
@@ -1142,6 +1159,32 @@ export default function Home() {
             {!categoryLoading&&categoryError&&activeCategory&&<div className="scope-state error" role="alert"><AlertTriangle/><strong>{activeCategory.label} 데이터를 불러오지 못했습니다</strong><span>{categoryError}</span><button onClick={()=>void selectCategory(activeCategory.id)}>다시 시도</button></div>}
             {!categoryLoading&&activeCategory&&activeCategory.id!=="24"&&categoryVideos&&<CategorySnapshot category={activeCategory} videos={categoryVideos} regionLabel={activeRegion.label}/>}
             {!dataLoading&&!activeCategory&&!shownRows.length&&<div className="scope-state" role="status"><Database/><strong>표시할 실시간 영상이 없습니다</strong><span>샘플 데이터 대신 YouTube API 연결 상태를 그대로 표시합니다.</span></div>}
+            {metricVideos.length>0&&<section className="snapshot-brief" aria-labelledby="snapshot-brief-title">
+              <div className="snapshot-brief-primary">
+                <h2 id="snapshot-brief-title">현재 스냅샷</h2>
+                <dl>
+                  <dt>{(fastestAcceleration?.sampleCount ?? 1)>=3?"최대 조회 가속":"조회 속도"}</dt>
+                  <dd>{(fastestAcceleration?.sampleCount ?? 1)>=3?accelerationText(fastestAcceleration):`${fmt(fastest.velocity)}/시`}</dd>
+                </dl>
+              </div>
+              <dl className="snapshot-brief-details">
+                <div className="snapshot-brief-share">
+                  <dt>음악 비중</dt>
+                  <dd>{musicShare}%<span aria-hidden="true" className="snapshot-share-track"><i style={{width:`${musicShare}%`}}/></span></dd>
+                </div>
+                <div>
+                  <dt>가장 많은 분야</dt>
+                  <dd>{dominantCategory}</dd>
+                </div>
+                <div className="snapshot-brief-coverage">
+                  <dt>{activeCategory?"현재 분석 대상":"통합 신호 분석"}</dt>
+                  <dd>
+                    <span>{activeCategory?metricVideos.length:(signalFeed?.analysisCount??metricVideos.length)}개 영상</span>
+                    <small>{!activeCategory&&signalFeed?`${signalFeed.scopeCount}개 범위`:"현재 피드"}</small>
+                  </dd>
+                </div>
+              </dl>
+            </section>}
             {!focus&&!activeCategory&&allVideos.length>0&&<ChannelStrip videos={allVideos} onSelect={choose}/>}
             {!focus&&!activeCategory&&allVideos.length>0&&<FeedAdSlot/>}
             {shownRows.map((row)=><TrendStrip key={row.id} row={row} videos={visibleVideos.length?visibleVideos:allVideos} onSelect={choose}/>)}</main>
