@@ -1,0 +1,19 @@
+name: Verify active Radar production and first collected cohort
+on:
+  push:
+    branches: [ops/d1-production-verify-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'BokEumEom/pulsetube-radar' && github.ref == 'refs/heads/ops/d1-production-verify-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify production binding and real collector status without modifying data
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: python scripts/verify-packed-production.py
