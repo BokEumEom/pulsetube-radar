@@ -7,7 +7,7 @@ import {
 } from "recharts";
 import {
   Activity, AlertTriangle, ArrowLeft, BarChart3, Check, ChevronLeft, ChevronRight,
-  Clock3, Database, Flame, Palette, Play, Radio, RefreshCw, Search, ArrowRight,
+  Clock3, Database, Palette, Play, Radio, RefreshCw, Search, ArrowRight,
   TrendingUp, Users,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1130,7 +1130,6 @@ export default function Home() {
         <DataStatusAlert freshness={dataFreshness} collectorStatus={collectorStatus} onRetry={()=>void refresh()}/>
 
         {selected&&<HistoryPanel video={selected} region={region}/>}
-        {metricVideos.length>0&&<section className="insight-band" aria-label="현재 스냅샷"><div><Flame/><span>음악 비중</span><b>{musicShare}%</b><em>현재</em></div><div><TrendingUp/><span>{(fastestAcceleration?.sampleCount ?? 1)>=3?"최대 조회 가속":"조회 속도"}</span><b>{(fastestAcceleration?.sampleCount ?? 1)>=3?accelerationText(fastestAcceleration):`${fmt(fastest.velocity)}/시`}</b></div><div><Radio/><span>가장 많은 분야</span><b>{dominantCategory}</b></div><div><Database/><span>{activeCategory?"현재 분석 대상":"통합 신호 분석"}</span><b>{activeCategory?metricVideos.length:(signalFeed?.analysisCount??metricVideos.length)}개 영상</b><em>{!activeCategory&&signalFeed?`${signalFeed.scopeCount}개 범위`:"현재 피드"}</em></div></section>}
         <div className="home-layout"><aside className="sidebar"><button className={focus===null&&!activeCategory?"active":""} onClick={showHome}><span>⌂</span> 홈</button>
           {groups.map((group)=>{const groupRows=baseRows.filter((row)=>row.group===group);if(!groupRows.length)return null;return <Fragment key={group}><h3>{group}</h3>{groupRows.map((row)=><button key={row.id} className={!activeCategory&&focus===row.id?"active":""} onClick={()=>selectRow(row.id)}>{row.label}</button>)}</Fragment>})}
           <h3>분야</h3>
@@ -1142,6 +1141,32 @@ export default function Home() {
             {!categoryLoading&&categoryError&&activeCategory&&<div className="scope-state error" role="alert"><AlertTriangle/><strong>{activeCategory.label} 데이터를 불러오지 못했습니다</strong><span>{categoryError}</span><button onClick={()=>void selectCategory(activeCategory.id)}>다시 시도</button></div>}
             {!categoryLoading&&activeCategory&&activeCategory.id!=="24"&&categoryVideos&&<CategorySnapshot category={activeCategory} videos={categoryVideos} regionLabel={activeRegion.label}/>}
             {!dataLoading&&!activeCategory&&!shownRows.length&&<div className="scope-state" role="status"><Database/><strong>표시할 실시간 영상이 없습니다</strong><span>샘플 데이터 대신 YouTube API 연결 상태를 그대로 표시합니다.</span></div>}
+            {metricVideos.length>0&&<section className="snapshot-brief" aria-labelledby="snapshot-brief-title">
+              <div className="snapshot-brief-primary">
+                <h2 id="snapshot-brief-title">현재 스냅샷</h2>
+                <dl>
+                  <dt>{(fastestAcceleration?.sampleCount ?? 1)>=3?"최대 조회 가속":"조회 속도"}</dt>
+                  <dd>{(fastestAcceleration?.sampleCount ?? 1)>=3?accelerationText(fastestAcceleration):`${fmt(fastest.velocity)}/시`}</dd>
+                </dl>
+              </div>
+              <dl className="snapshot-brief-details">
+                <div className="snapshot-brief-share">
+                  <dt>음악 비중</dt>
+                  <dd>{musicShare}%<span aria-hidden="true" className="snapshot-share-track"><i style={{width:`${musicShare}%`}}/></span></dd>
+                </div>
+                <div>
+                  <dt>가장 많은 분야</dt>
+                  <dd>{dominantCategory}</dd>
+                </div>
+                <div className="snapshot-brief-coverage">
+                  <dt>{activeCategory?"현재 분석 대상":"통합 신호 분석"}</dt>
+                  <dd>
+                    <span>{activeCategory?metricVideos.length:(signalFeed?.analysisCount??metricVideos.length)}개 영상</span>
+                    <small>{!activeCategory&&signalFeed?`${signalFeed.scopeCount}개 범위`:"현재 피드"}</small>
+                  </dd>
+                </div>
+              </dl>
+            </section>}
             {!focus&&!activeCategory&&allVideos.length>0&&<ChannelStrip videos={allVideos} onSelect={choose}/>}
             {!focus&&!activeCategory&&allVideos.length>0&&<FeedAdSlot/>}
             {shownRows.map((row)=><TrendStrip key={row.id} row={row} videos={visibleVideos.length?visibleVideos:allVideos} onSelect={choose}/>)}</main>
