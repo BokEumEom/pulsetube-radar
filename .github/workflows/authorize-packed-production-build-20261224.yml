@@ -1,0 +1,22 @@
+name: Configure verified packed production build binding
+on:
+  push:
+    branches: [ops/d1-production-bind-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: radar-packed-production-binding
+  cancel-in-progress: false
+jobs:
+  configure:
+    if: github.repository == 'BokEumEom/pulsetube-radar' && github.ref == 'refs/heads/ops/d1-production-bind-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Configure only the reviewed production build variable
+        env:
+          CLOUDFLARE_D1_RECOVERY_TOKEN: ${{ secrets.CLOUDFLARE_D1_RECOVERY_TOKEN }}
+        run: python scripts/authorize-packed-production-build.py
