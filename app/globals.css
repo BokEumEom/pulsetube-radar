@@ -159,8 +159,9 @@
 .trend-app .radar-header .brand .brand-wordmark b{font-size:15px;letter-spacing:0;color:var(--accent)}
 .radar-header .radar-service-nav{min-width:0;display:grid;grid-template-columns:minmax(0,max-content) auto;gap:15px;align-items:stretch;align-self:stretch;overflow:visible;justify-content:start}
 .radar-header .radar-service-nav .top-tabs{width:max-content!important;min-width:0;max-width:100%;height:100%!important;min-height:44px!important;gap:15px!important;overflow-x:auto;scrollbar-width:none}
-.radar-header .radar-service-nav .top-tabs button{white-space:nowrap;font-size:12px!important;padding:0 1px!important;min-height:44px!important}
-.radar-header .radar-discovery-trigger{align-self:center;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:40px;padding:0 0 0 13px;border:0;border-left:1px solid var(--border);border-radius:0;background:none;color:var(--fg);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer}
+.radar-header .radar-service-nav .top-tabs button{flex:0 0 auto!important;white-space:nowrap;min-width:44px!important;min-height:44px!important;padding:0 4px!important;font-size:14px!important;font-weight:650!important}
+.radar-header .radar-service-nav .top-tabs button[data-state="active"]{font-weight:750!important}
+.radar-header .radar-discovery-trigger{align-self:center;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:44px;padding:0 0 0 13px;border:0;border-left:1px solid var(--border);border-radius:0;background:none;color:var(--fg);font-size:14px;font-weight:700;white-space:nowrap;cursor:pointer}
 .radar-header .radar-discovery-trigger svg{width:14px;height:14px;color:var(--muted-fg)}
 .radar-header .radar-discovery-trigger:hover,.radar-header .radar-discovery-trigger[data-state="open"]{color:var(--accent)}
 .radar-header .radar-discovery-trigger[data-state="open"] svg{transform:rotate(180deg)}
@@ -187,7 +188,7 @@
  .radar-header-controls{grid-area:controls;min-height:50px}
  .radar-header .radar-service-nav{grid-area:menu;order:0;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-height:44px;border-top:1px solid var(--border);overflow:visible}
  .radar-header .radar-service-nav .top-tabs{width:max-content!important;max-width:100%;gap:13px!important;flex:initial!important}
- .radar-header .radar-discovery-trigger{justify-self:end;padding:0 0 0 10px;min-height:36px}
+ .radar-header .radar-discovery-trigger{justify-self:end;padding:0 0 0 10px;min-height:44px}
 }
 @media(max-width:780px){
  .trend-app .radar-header{padding:0 14px;gap:0 8px}
@@ -196,9 +197,9 @@
  .radar-header-controls .region-switch button{padding:4px 6px;font-size:10px}
  .radar-header-controls .data-status-trigger{padding:6px 4px}
  .radar-header-controls .top-actions button{height:32px;min-width:32px;padding:6px}
- .radar-header .radar-service-nav .top-tabs{gap:12px!important}
- .radar-header .radar-service-nav .top-tabs button{font-size:11px!important}
- .radar-header .radar-discovery-trigger{font-size:11px;gap:4px}
+ .radar-header .radar-service-nav .top-tabs{gap:9px!important}
+ .radar-header .radar-service-nav .top-tabs button{font-size:13px!important}
+ .radar-header .radar-discovery-trigger{font-size:13px;gap:4px}
 }
 @media(max-width:480px){
  .trend-app .radar-header .brand .brand-wordmark{display:none}

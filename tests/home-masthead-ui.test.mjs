@@ -45,3 +45,18 @@ test('lead video keeps the original full-width poster and retains facts, actions
   assert.ok(page.includes('<DataStatusAlert freshness={dataFreshness}'));
   assert.ok(page.includes('className="snapshot-brief"'));
 });
+
+
+test('five navigation labels use readable type and retain 44px touch targets when scrolled',()=>{
+  const desktop=css.match(/\.radar-header \.radar-service-nav \.top-tabs button\{([^}]+)\}/)?.[1]??"";
+  assert.match(desktop,/flex:0 0 auto!important/);
+  assert.match(desktop,/white-space:nowrap/);
+  assert.match(desktop,/min-width:44px!important/);
+  assert.match(desktop,/min-height:44px!important/);
+  assert.match(desktop,/font-size:14px!important/);
+  assert.match(desktop,/font-weight:650!important/);
+  const mobile=css.slice(css.indexOf('@media(max-width:780px){\n .trend-app .radar-header'));
+  assert.match(mobile,/\.radar-header \.radar-service-nav \.top-tabs button\{font-size:13px!important\}/);
+  assert.match(css,/\.radar-header \.radar-service-nav \.top-tabs\{[^}]*overflow-x:auto/);
+  assert.match(css,/\.radar-header \.radar-service-nav \.top-tabs button\[data-state="active"\]\{font-weight:750!important\}/);
+});
