@@ -38,8 +38,12 @@ def read_config():
     def val(obj,k):
         found=(obj.get("environment_variables") or {}).get(k)
         return found.get("value") if isinstance(found,dict) else found
-    settings=api("GET","/workers/scripts/"+NAME+"/settings")
-    bindings=settings.get("bindings") or []
+    deployments=api("GET","/workers/scripts/"+NAME+"/deployments")
+    live=(deployments.get("deployments") or [])[0]["versions"]
+    if len(live)!=1 or live[0].get("percentage")!=100:raise ValueError("Live Worker has split traffic; inspect before proceeding")
+    version=api("GET","/workers/scripts/"+NAME+"/versions/"+live[0]["version_id"])
+    bindings=(version.get("resources") or {}).get("bindings") or []
+    print("Live version verified using active deployment, not latest uploaded preview.",flush=True)
     db=[x for x in bindings if x.get("name")=="DB" and x.get("type")=="d1"]
     layout=[x for x in bindings if x.get("name")=="RADAR_STORAGE_LAYOUT"]
     report={"worker_found":True,"build_config_found":True,"production_branch_is_main":repo.get("branch")=="main",
@@ -47,7 +51,7 @@ def read_config():
       "production_legacy_var_matches_source":val(prod,"D1_DATABASE_ID")==SOURCE,
       "production_packed_var_set":bool(val(prod,"RADAR_PACKED_D1_DATABASE_ID")),
       "preview_packed_var_set":bool(val(preview,"RADAR_PACKED_D1_DATABASE_ID")),
-      "production_runtime_binding_matches_source":len(db)==1 and (db[0].get("id") or db[0].get("database_id"))==SOURCE,
+      "production_runtime_binding_matches_source":len(db)==1 and (SOURCE in (db[0].get("id"),db[0].get("database_id"))),
       "production_layout_is_packed":len(layout)==1 and layout[0].get("text")=="packed-v1",
       "youtube_secret_present":any(x.get("name")=="YT_API_KEY" and x.get("type")=="secret_text" for x in bindings),
       "previews_enabled":config.get("previews_enabled"),
