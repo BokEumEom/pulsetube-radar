@@ -34,7 +34,7 @@ jobs:
         with:
           name: radar-encrypted-recovery-backup
           path: |
-            ${{ runner.temp }}/radar-recovery/radar-backup.sql.gz.cms
+            ${{ runner.temp }}/radar-recovery/radar-backup.sqlite.gz.cms
             ${{ runner.temp }}/radar-recovery/radar-manifest.json.cms
           retention-days: 1
           if-no-files-found: error

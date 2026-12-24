@@ -44,6 +44,27 @@ class RecoveryTest(unittest.TestCase):
             self.assertEqual(module.counts(restored),report)
             self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0],"ok")
             restored.close()
+    def test_binary_backup_retains_invalid_utf8_bytes_without_mutating_original(self):
+        import gzip, shutil
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            wd=Path(d); source=wd/'source.sqlite'; db=sqlite3.connect(source)
+            db.executescript("""PRAGMA foreign_keys=ON;
+            CREATE TABLE youtube_snapshots(id TEXT PRIMARY KEY,captured_at INTEGER);
+            CREATE TABLE youtube_rankings(snapshot_id TEXT REFERENCES youtube_snapshots(id) ON DELETE CASCADE,video_id TEXT,description TEXT);
+            CREATE TABLE youtube_collector_runs(id TEXT,started_at INTEGER);
+            INSERT INTO youtube_snapshots VALUES('old',1),('new',9999999);
+            INSERT INTO youtube_rankings VALUES('old','x','old'),('new','y',CAST(X'6162FF6364' AS TEXT));
+            INSERT INTO youtube_collector_runs VALUES('old',1),('new',9999999);""")
+            db.commit();db.close();original=source.read_bytes()
+            with patch.object(module,'encrypt',side_effect=lambda x,y:shutil.copyfile(x,y)):
+                self.assertEqual(module.backup_archive(source,wd,10000000),1)
+            self.assertEqual(source.read_bytes(),original)
+            with gzip.open(wd/'radar-backup.sqlite.gz','rb') as gz:
+                data=gz.read()
+            self.assertTrue(data.startswith(b'SQLite format 3'))
+            with sqlite3.connect(wd/'backup-restore.sqlite') as restored:
+                self.assertEqual(restored.execute('SELECT hex(CAST(description AS BLOB)) FROM youtube_rankings').fetchone()[0],'6162FF6364')
     def test_backup_is_persisted_before_compaction(self):
         wf=(ROOT/'.github/workflows/d1-recovery-20261224.yml').read_text()
         self.assertLess(wf.index('Persist only encrypted backup'),wf.index('Compact verified backup'))
@@ -58,7 +79,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertNotIn("pull_request",workflow)
         self.assertNotIn("source.sql",workflow)
         self.assertNotIn("compact.sql",workflow)
-        self.assertIn("radar-backup.sql.gz.cms",workflow)
+        self.assertIn("radar-backup.sqlite.gz.cms",workflow)
         self.assertIn("radar-recovery-result.json.cms",workflow)
         self.assertIn("retention-days: 1",workflow)
 if __name__=='__main__': unittest.main()

@@ -177,65 +177,38 @@ def restore(dump,destination):
     with dump.open("rb") as f:run_quiet(["sqlite3","-bail","-cmd","PRAGMA journal_mode=MEMORY;","-cmd","PRAGMA synchronous=OFF;",str(destination)],f)
 
 def backup_archive(source,work,now):
-    phase='start'
-    try:
-        # The working full SQL export is verified and used only in this runner.
-        # Keep the artifact <=29 days at capture, for 1-day artifact retention.
-        phase="local-copy"
-        copy=work/"backup.sqlite"
-        with connect_ro(source) as src, sqlite3.connect(copy) as dst:src.backup(dst)
-        phase="retention-filter"
-        with sqlite3.connect(copy) as c:
-            c.execute("PRAGMA foreign_keys=ON")
-            c.execute("DELETE FROM youtube_snapshots WHERE captured_at < ?",(now-29*86400,))
-            c.execute("DELETE FROM youtube_collector_runs WHERE started_at < ?",(now-29*86400,))
-            phase="foreign-key-check"
-            if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ValueError("Local backup FK failure")
-            c.commit()
-            phase="sql-dump"
-            with gzip.open(work/"radar-backup.sql.gz","wt",encoding="utf-8") as f:
-                for line in c.iterdump():f.write(line+"\n")
-            phase="backup-counts"
-            backup_count=c.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]
-            backup_rankings=c.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]
-        # Verify the exact backup archive can be restored before publishing ciphertext.
-        phase="decompress-backup"
-        with gzip.open(work/"radar-backup.sql.gz","rb") as z,(work/"backup-restore.sql").open("xb") as output:
-            shutil.copyfileobj(z,output)
-        phase="restore-backup"
-        restore(work/"backup-restore.sql",work/"backup-restore.sqlite")
-        phase="validate-restored-backup"
-        with connect_ro(work/"backup-restore.sqlite") as restored:
-            if restored.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or restored.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]!=backup_count or restored.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]!=backup_rankings:
-                raise ValueError("Durable backup restore verification failed")
-        phase="encrypt-backup"
-        encrypt(work/"radar-backup.sql.gz",work/"radar-backup.sql.gz.cms")
-        return backup_count
-    except sqlite3.Error as error:
-        msg=str(error).lower()
-        category="other-sqlite"
-        for label,terms in (
-            ("schema-column-missing",("no such column",)),
-            ("schema-table-missing",("no such table",)),
-            ("schema-function-missing",("no such function",)),
-            ("schema-collation-missing",("no such collation",)),
-            ("read-only",("readonly","read-only")),
-            ("disk-full",("disk is full","database or disk is full")),
-            ("locked",("database is locked","database table is locked")),
-            ("malformed",("malformed",)),
-            ("foreign-key",("foreign key",)),
-            ("sqlite-syntax",("syntax error",)),
-            ("cannot-start-transaction",("cannot start a transaction",)),
-            ("no-transaction",("no transaction is active",)),
-            ("io-error",("disk i/o error",)),
-        ):
-            if any(term in msg for term in terms):
-                category=label;break
-        diagnostic=work/"diagnostic.json"
-        diagnostic.write_text(json.dumps({"phase":phase,"error":str(error),"sqlite_code":getattr(error,"sqlite_errorcode",None)}))
-        encrypt(diagnostic,work/"radar-diagnostic.json.cms")
-        code=getattr(error,"sqlite_errorcode",None)
-        raise ValueError(f"Backup stopped: phase={phase}, reason={category}, sqlite_code={code if isinstance(code,int) else 'unknown'}") from None
+    # A binary SQLite backup preserves malformed source TEXT byte-for-byte.
+    # Only a local copy is retention-filtered, never the production DB.
+    from contextlib import closing
+    copy=work/"backup.sqlite"
+    with closing(connect_ro(source)) as src, closing(sqlite3.connect(copy)) as dst:
+        src.backup(dst)
+    with closing(sqlite3.connect(copy)) as c:
+        c.execute("PRAGMA foreign_keys=ON")
+        c.execute("DELETE FROM youtube_snapshots WHERE captured_at < ?",(now-29*86400,))
+        c.execute("DELETE FROM youtube_collector_runs WHERE started_at < ?",(now-29*86400,))
+        if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ValueError("Local backup FK failure")
+        c.commit()
+        if c.execute("PRAGMA journal_mode=DELETE").fetchone()[0]!="delete":
+            raise ValueError("Backup must be a single SQLite file")
+        backup_count=c.execute("SELECT COUNT(*) FROM youtube_snapshots").fetchone()[0]
+        backup_rankings=c.execute("SELECT COUNT(*) FROM youtube_rankings").fetchone()[0]
+        backup_runs=c.execute("SELECT COUNT(*) FROM youtube_collector_runs").fetchone()[0]
+    if copy.with_name(copy.name+"-wal").exists():raise ValueError("Backup has uncheckpointed WAL")
+    with copy.open("rb") as src,gzip.open(work/"radar-backup.sqlite.gz","wb",compresslevel=5) as out:
+        shutil.copyfileobj(src,out)
+    with gzip.open(work/"radar-backup.sqlite.gz","rb") as src,(work/"backup-restore.sqlite").open("xb") as out:
+        shutil.copyfileobj(src,out)
+    if file_hash(copy)!=file_hash(work/"backup-restore.sqlite"):
+        raise ValueError("Binary backup differs after decompression")
+    with closing(connect_ro(work/"backup-restore.sqlite")) as restored:
+        if restored.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or restored.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ValueError("Binary backup integrity validation failed")
+        for table,expected in (("youtube_snapshots",backup_count),("youtube_rankings",backup_rankings),("youtube_collector_runs",backup_runs)):
+            if restored.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]!=expected:
+                raise ValueError("Durable backup row counts differ")
+    encrypt(work/"radar-backup.sqlite.gz",work/"radar-backup.sqlite.gz.cms")
+    return backup_count
 
 def prepare(work):
     work.mkdir(parents=True,exist_ok=False)
@@ -249,8 +222,8 @@ def prepare(work):
     print("Source export restored; complete schema and 27-scope history verified.")
     backup_count=backup_archive(work/"legacy.sqlite",work,now)
     meta={"source_id":source["uuid"],"source_file_size":source["file_size"],"source_export_sha256":file_hash(dump),
-          "source":original,"backup_sha256":file_hash(work/"radar-backup.sql.gz.cms"),"backup_snapshots":backup_count,
-          "backup_cutoff":now-29*86400,"captured_at":now}
+          "source":original,"backup_sha256":file_hash(work/"radar-backup.sqlite.gz.cms"),"backup_snapshots":backup_count,
+          "backup_cutoff":now-29*86400,"captured_at":now,"backup_format":"sqlite3-gzip-cms"}
     (work/"manifest.json").write_text(json.dumps(meta))
     encrypt(work/"manifest.json",work/"radar-manifest.json.cms")
     print(f"Verified independent encrypted backup: {backup_count:,} snapshots.")
@@ -266,6 +239,8 @@ def compaction_error(error):
     if isinstance(error,ValueError):
         for fragment,label in (
             ("item count mismatch","snapshot-incomplete"),
+            ("invalid utf-8 in non-display","invalid-non-display-utf8"),
+            ("invalid utf-8 in malformed tags","invalid-tags-json"),
             ("round-trip mismatch","metric-roundtrip-mismatch"),
             ("packed row too large","packed-row-too-large"),
             ("no snapshots selected","no-snapshots"),
@@ -279,7 +254,7 @@ def compaction_error(error):
 
 def compact_verified(work):
     meta=json.loads((work/"manifest.json").read_text())
-    if file_hash(work/"source.sql")!=meta["source_export_sha256"] or file_hash(work/"radar-backup.sql.gz.cms")!=meta["backup_sha256"]:
+    if file_hash(work/"source.sql")!=meta["source_export_sha256"] or file_hash(work/"radar-backup.sqlite.gz.cms")!=meta["backup_sha256"]:
         raise ValueError("Verified source or backup checksum mismatch")
     # Execute the exact tested conversion in-process, capturing only fixed diagnostic categories.
     import importlib.util
@@ -287,7 +262,7 @@ def compact_verified(work):
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     try:
-        module.compact(work/"legacy.sqlite",work/"compact.sqlite",meta["captured_at"])
+        compact_report=module.compact(work/"legacy.sqlite",work/"compact.sqlite",meta["captured_at"])
     except Exception as error:
         raise ValueError("Compaction stopped: "+compaction_error(error)) from None
     size=(work/"compact.sqlite").stat().st_size
@@ -298,9 +273,9 @@ def compact_verified(work):
         if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or counts(c)!=expected:
             raise ValueError("Compact SQL restore differs from verified compact DB")
         if c.execute("PRAGMA foreign_key_check").fetchone() is not None:raise ValueError("Compact SQL FK failure")
-    meta.update(compact_bytes=size,compact=expected,compact_sql_sha256=file_hash(work/"compact.sql"))
+    meta.update(compact_bytes=size,compact=expected,compact_sql_sha256=file_hash(work/"compact.sql"),normalized_text_rows=compact_report["normalized_text_rows"],normalized_text_fields=compact_report["normalized_text_fields"])
     (work/"manifest.json").write_text(json.dumps(meta))
-    print(f"Verified packed file: {size:,} bytes; {expected['snapshots']:,} snapshots; {expected['rankings']:,} ranking rows.")
+    print(f"Verified packed file: {size:,} bytes; {expected['snapshots']:,} snapshots; {expected['rankings']:,} ranking rows; normalized {compact_report['normalized_text_fields']:,} display text fields in {compact_report['normalized_text_rows']:,} rows.")
 
 def upload_sql(url,path):
     if urllib.parse.urlsplit(url).scheme!="https":raise ValueError("Invalid signed import upload")
@@ -334,7 +309,7 @@ def query_target(uid,sql):
 
 def stage(work):
     manifest=json.loads((work/"manifest.json").read_text())
-    if file_hash(work/"compact.sql")!=manifest["compact_sql_sha256"] or file_hash(work/"radar-backup.sql.gz.cms")!=manifest["backup_sha256"]:
+    if file_hash(work/"compact.sql")!=manifest["compact_sql_sha256"] or file_hash(work/"radar-backup.sqlite.gz.cms")!=manifest["backup_sha256"]:
         raise ValueError("Prepared backup checksum mismatch")
     current=select_source(databases())
     if current["uuid"]!=manifest["source_id"]:raise ValueError("Source identity changed")
@@ -362,7 +337,7 @@ def stage(work):
         usage["sample_view"]=meta.get("rows_read")
         size=api("GET","/"+uid).get("file_size")
         if not isinstance(size,int) or size>MAX_DB:raise ValueError("Staging size exceeds target or unknown")
-        result.update(status="verified-staging",file_size=size,actual=actual,rows_read=usage)
+        result.update(status="verified-staging",file_size=size,actual=actual,rows_read=usage,normalized_text_rows=manifest["normalized_text_rows"],normalized_text_fields=manifest["normalized_text_fields"],source_id=manifest["source_id"],source_file_size=manifest["source_file_size"])
         print(f"New packed D1 verified: {size:,} bytes. Production DB and Worker binding unchanged.")
     finally:
         (work/"result.json").write_text(json.dumps(result))

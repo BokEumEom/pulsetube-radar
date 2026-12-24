@@ -15,16 +15,44 @@ from pathlib import Path
 RANK_COLUMNS = "snapshot_id video_id rank previous_rank delta is_new views likes views_per_hour previous_views_per_hour view_acceleration sample_count velocity_percentile acceleration_percentile momentum_score breakout_status duration_seconds video_format format_population_size title channel category_id category_name thumbnail description tags_json published_at".split()
 SCHEMA = Path(__file__).resolve().parents[1] / "db" / "compact-schema.sql"
 
+DISPLAY_FIELDS={"title","channel","category_name","description","tags_json","error_summary"}
+
+def normalize_row(row, columns, allowed, report):
+    values=list(row)
+    changed=0
+    for i,value in enumerate(values):
+        if not isinstance(value,str):
+            continue
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            field=columns[i]
+            if field not in allowed:
+                raise ValueError("Invalid UTF-8 in non-display field")
+            normalized=value.encode("utf-8","surrogateescape").decode("utf-8","replace")
+            if field=="tags_json":
+                try:
+                    tags=json.loads(normalized)
+                    if not isinstance(tags,list) or not all(isinstance(t,str) for t in tags):raise ValueError
+                except (ValueError,TypeError):
+                    raise ValueError("Invalid UTF-8 in malformed tags JSON") from None
+            values[i]=normalized
+            changed+=1
+    report["normalized_text_fields"]+=changed
+    report["normalized_text_rows"]+=bool(changed)
+    return tuple(values)
+
 def compact(source: Path, destination: Path, now: int) -> dict:
     if not source.is_file():
         raise ValueError("Source must be an existing verified local SQLite database")
     if destination.exists() or source.resolve() == destination.resolve():
         raise ValueError("Destination must be a new file")
     src = sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
+    src.text_factory=lambda value: value.decode("utf-8","surrogateescape")
     if src.execute("PRAGMA quick_check").fetchone()[0] != "ok":
         raise ValueError("Source SQLite quick_check failed")
     dst = sqlite3.connect(destination)
-    report = {"snapshots": 0, "rankings": 0, "metadata_versions": 0, "source_bytes": source.stat().st_size}
+    report = {"snapshots": 0, "rankings": 0, "metadata_versions": 0, "source_bytes": source.stat().st_size, "normalized_text_rows": 0, "normalized_text_fields": 0}
     try:
         dst.executescript("PRAGMA foreign_keys=ON;\n" + SCHEMA.read_text())
         cursor = src.execute("""WITH candidates AS (
@@ -34,8 +62,10 @@ def compact(source: Path, destination: Path, now: int) -> dict:
         ) SELECT id,region,scope,category_id,captured_at,captured_bucket,item_count FROM candidates
           WHERE captured_at >= ? OR hour_rank=1 ORDER BY captured_at,id""", (now-30*86400, now, now-86400))
         for snapshot in cursor:
+            snapshot=normalize_row(snapshot,["id","region","scope","category_id","captured_at","captured_bucket","item_count"],set(),report)
             snapshot_id, _, _, _, captured_at, _, item_count = snapshot
             ranking_rows = src.execute(f"SELECT {','.join(RANK_COLUMNS)} FROM youtube_rankings WHERE snapshot_id=? ORDER BY rank,video_id", (snapshot_id,)).fetchall()
+            ranking_rows=[normalize_row(row,RANK_COLUMNS,DISPLAY_FIELDS,report) for row in ranking_rows]
             if len(ranking_rows) != item_count:
                 raise ValueError(f"Snapshot {snapshot_id} item count mismatch")
             dst.execute("INSERT INTO youtube_snapshots VALUES(?,?,?,?,?,?,?)", snapshot)
@@ -58,6 +88,7 @@ def compact(source: Path, destination: Path, now: int) -> dict:
         if not report["snapshots"]:
             raise ValueError("No snapshots selected; check source and cutoff")
         for row in src.execute("SELECT id,trigger,status,started_at,completed_at,scopes_total,scopes_succeeded,videos_collected,quota_units,error_summary FROM youtube_collector_runs WHERE started_at >= ? AND started_at <= ?", (now-30*86400, now)):
+            row=normalize_row(row,["id","trigger","status","started_at","completed_at","scopes_total","scopes_succeeded","videos_collected","quota_units","error_summary"],{"error_summary"},report)
             dst.execute("INSERT INTO youtube_collector_runs VALUES(?,?,?,?,?,?,?,?,?,?)", row)
         report["metadata_versions"] = dst.execute("SELECT COUNT(*) FROM youtube_video_metadata").fetchone()[0]
         if dst.execute("PRAGMA foreign_key_check").fetchone() is not None:
