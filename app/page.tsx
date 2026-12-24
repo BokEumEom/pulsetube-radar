@@ -7,7 +7,7 @@ import {
 } from "recharts";
 import {
   Activity, AlertTriangle, ArrowLeft, BarChart3, Check, ChevronLeft, ChevronRight,
-  Clock3, Database, Flame, Palette, Play, Radio, RefreshCw, Search,
+  Clock3, Database, Flame, Palette, Play, Radio, RefreshCw, Search, ArrowRight,
   TrendingUp, Users,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -25,6 +25,7 @@ import {
 } from "./trend-data";
 import { FeedAdSlot } from "@/components/ad-slot";
 import { SiteFooter } from "@/components/site-footer";
+import { DISCOVERY_SECTIONS, discoveryHref, RADAR_HOME_TABS, radarHomeTab } from "@/lib/discovery-sections";
 
 type TrendRegion = "KR" | "JP" | "US";
 
@@ -326,7 +327,7 @@ function VideoTile({ video, index, topStyle, onSelect }: {
     </span>
     <span className="hover-preview" aria-hidden="true">
       <b>{video.title}</b><small>{video.category} · {video.tags.join(" · ")}</small>
-      <p><span>SIGNAL</span>{video.aiNote}</p>
+      <p><span>관측 근거</span>{video.aiNote}</p>
     </span>
   </button>;
 }
@@ -383,7 +384,7 @@ function ChannelStrip({ videos, onSelect }: {
       {channels.map((item, index) => <button className="channel-card" key={item.channel} onClick={() => onSelect(item.video)}>
         <span className="channel-cover"><img src={item.video.thumbnail} alt="" loading="lazy"/><i>#{index + 1}</i></span>
         <span className="channel-copy"><b>{item.channel}</b><small>{item.count}개 인기 영상 · 합산 +{fmt(item.velocity)}/시</small>
-          <span><em>최고 신호 {item.peakScore}</em>{item.signals > 0 && <strong>{item.signals} SIGNAL</strong>}</span>
+          <span><em>최고 신호 {item.peakScore}</em>{item.signals > 0 && <strong>신호 {item.signals}개</strong>}</span>
         </span>
       </button>)}
     </div>
@@ -437,7 +438,7 @@ function EarlySignalsView({ videos, region, regionLabel, scopeCount, onSelect }:
   const shorts = measured.filter((video) => video.videoFormat === "SHORTS").length;
 
   return <main className="subpage early-signals-view">
-    <div className="early-heading"><div><span>EXPLAINABLE EARLY DETECTION</span><h1>Early Signals</h1><p>{regionLabel}의 전체·카테고리 피드를 통합해 지금 가속하기 시작한 영상을 찾습니다.</p></div>
+    <div className="early-heading"><div><h1>급상승 신호</h1><p>{regionLabel}의 전체·카테고리 피드를 통합해 지금 가속하기 시작한 영상을 찾습니다.</p></div>
       <div className="early-summary"><b>{confirmed}</b><span>활성 신호</span><small>{videos.length}개 영상 · {scopeCount || 1}개 범위 분석</small></div>
     </div>
     <section className="early-method"><div><strong>범위 통합</strong><span>전체+카테고리 중복 제거</span></div><i>→</i><div><strong>포맷 분리</strong><span>Shorts 후보와 롱폼</span></div><i>→</i><div><strong>채널 기준 보정</strong><span>최근 영상 대비 속도</span></div><i>→</i><div><strong>신뢰도 판정</strong><span>표본·관측·가속 근거</span></div></section>
@@ -500,20 +501,20 @@ function RisingKeywordsView({ videos, region, regionLabel, onSelect }: {
   };
 
   return <main className="subpage keywords-view">
-    <div className="keywords-heading"><div><span>NON-AI TREND EXTRACTION</span><h1>Rising Keywords</h1><p>{regionLabel} 전체·카테고리 영상의 제목과 태그를 합쳐 실제 점유율이 증가한 키워드를 찾습니다.</p></div>
+    <div className="keywords-heading"><div><h1>상승 키워드</h1><p>{regionLabel} 전체·카테고리 영상의 제목과 태그를 합쳐 실제 점유율이 증가한 키워드를 찾습니다.</p></div>
       <div className="periods" aria-label="키워드 분석 기간">{[[24,"24시간"],[168,"7일"]].map(([value,label]) => <button key={value} className={hours===value?"active":""} onClick={() => selectHours(Number(value))}>{label}</button>)}</div>
     </div>
     <section className="keyword-summary"><div><span>상승 키워드</span><b>{keywords.length}</b></div><div><span>분석 영상</span><b>{result?.analyzedVideos ?? 0}</b></div><div><span>통합 범위</span><b>{result?.scopeCount ?? 0}</b></div><div><span>비교 구간</span><b>{result?.snapshots ?? 0}</b></div></section>
     <div className="keyword-method"><Database/><p><strong>계산 기준</strong> 전체와 8개 카테고리 피드를 구간별로 합친 뒤 같은 영상을 중복 제거하고 언급 점유율을 비교합니다. AI 생성이나 검색량 추정값은 사용하지 않습니다.</p></div>
     {state === "loading" ? <div className="analytics-empty"><RefreshCw className="spin"/><strong>키워드 변화를 계산하고 있습니다</strong><p>D1 스냅샷의 제목과 태그를 비교하는 중입니다.</p></div>
       : state === "unavailable" ? <div className="analytics-empty"><Database/><strong>D1 키워드 분석을 사용할 수 없습니다</strong><p>D1 바인딩과 스냅샷 수집 상태를 확인해 주세요.</p></div>
-        : !result?.ready ? <div className="analytics-empty"><Clock3/><strong>비교 스냅샷을 기다리고 있습니다</strong><p>최소 두 번 수집된 뒤 Rising Keywords가 계산됩니다.</p></div>
+        : !result?.ready ? <div className="analytics-empty"><Clock3/><strong>비교 스냅샷을 기다리고 있습니다</strong><p>최소 두 번 수집된 뒤 상승 키워드를 계산합니다.</p></div>
           : !keywords.length ? <div className="analytics-empty"><Activity/><strong>현재 기준을 충족한 상승 키워드가 없습니다</strong><p>최근 점유율이 직전 구간보다 증가하고 두 번 이상 등장한 키워드만 표시합니다.</p></div>
             : <section className="keyword-grid">{keywords.map((keyword, index) => {
               const representative = findVideo(keyword);
               return <button key={keyword.keyword} className="keyword-card" onClick={() => representative && onSelect(representative)} disabled={!representative}>
                 <span className="keyword-rank">{String(index + 1).padStart(2,"0")}</span><span className="keyword-main"><span className="keyword-name">#{keyword.keyword}</span><small>최근 {keyword.recentShare}% · 직전 {keyword.previousShare}%</small></span>
-                <span className="keyword-delta">+{keyword.shareDelta}%p</span><span className="keyword-score"><small>SIGNAL</small><b>{keyword.signalScore}</b></span>
+                <span className="keyword-delta">+{keyword.shareDelta}%p</span><span className="keyword-score"><small>신호 점수</small><b>{keyword.signalScore}</b></span>
                 <span className="keyword-foot">{representative && <img src={representative.thumbnail} alt="" loading="lazy"/>}<span>{representative?.title ?? "대표 영상 확인 중"}<small>평균 +{fmt(keyword.averageVelocity)}/시 · {keyword.recentMentions}회 언급</small></span></span>
               </button>;
             })}</section>}
@@ -532,18 +533,18 @@ function Hero({ video, isSelection, isSignalLead, onClear, scopeLabel, regionLab
     <img className="hero-image" src={`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`} alt="" />
     <div className="hero-wash" />
     <div className="hero-copy">
-      <div className="eyebrow"><span>{isSelection ? `현재 ${video.rank}위` : scopeLabel ? `${scopeLabel} 1위` : isSignalLead ? `EARLY SIGNAL · 현재 ${video.rank}위` : `지금 ${regionLabel} 1위`}</span>
+      <div className="eyebrow"><span>{isSelection ? `현재 ${video.rank}위` : scopeLabel ? `${scopeLabel} 1위` : isSignalLead ? `초기 신호 · 현재 ${video.rank}위` : `지금 ${regionLabel} 1위`}</span>
         <span className="category-chip">{video.category}</span>{video.isNew && <span className="new-chip">오늘 첫 진입</span>}<BreakoutBadge video={video}/>{isSignalLead && <ConfidenceBadge video={video}/>}
       </div>
       <h1>{video.title}</h1><p>{video.description}</p>
-      <div className="ai-line"><span>SIGNAL</span>{video.aiNote}</div>
+      <div className="ai-line"><span>관측 근거</span>{video.aiNote}</div>
       <div className="hero-meta">{video.channel} · 조회 {fmt(video.views)} · 좋아요 {fmt(video.likes)} · <b>{velocityText(video, true)}</b>{(video.sampleCount ?? 1) >= 3 && <> · 가속 {accelerationText(video)} · 신호 {video.momentumScore ?? 0}</>}</div>
       <div className="hero-actions">
         <a href={`https://www.youtube.com/watch?v=${video.id}`} target="_blank" rel="noreferrer" className="primary-action"><Play fill="currentColor" /> 보러가기</a>
         {isSelection && <button className="secondary-action" onClick={onClear}><ArrowLeft /> 목록으로</button>}
       </div>
     </div>
-    <div className="live-pill"><span /> {isSignalLead ? "EXPLAINED SIGNAL" : "YOUTUBE LIVE"}</div>
+    <div className="live-pill"><span /> {isSignalLead ? "측정 신호" : "YouTube 현재 인기"}</div>
   </section>;
 }
 
@@ -557,7 +558,7 @@ function DataUnavailableHero({ loading, error, refreshing, onRetry, regionLabel 
   return <section className="hero empty-hero">
     <div className="empty-hero-copy">
       <span className="empty-icon">{loading ? <RefreshCw className="spin"/> : <AlertTriangle/>}</span>
-      <div><span className="dialog-kicker">YOUTUBE LIVE DATA</span>
+      <div><span className="dialog-kicker">현재 인기 영상</span>
         <h1>{loading ? "실시간 인기 영상을 연결하는 중" : "실데이터를 불러오지 못했습니다"}</h1>
         <p>{loading ? `${regionLabel} 인기 영상과 수집 상태를 확인하고 있습니다.` : error ?? "YouTube API와 Cloudflare 런타임 설정을 확인해 주세요."}</p>
         {!loading && <button className="primary-action" onClick={onRetry} disabled={refreshing}><RefreshCw className={refreshing ? "spin" : ""}/>{refreshing ? "다시 확인 중" : "다시 확인"}</button>}
@@ -567,7 +568,7 @@ function DataUnavailableHero({ loading, error, refreshing, onRetry, regionLabel 
 }
 
 function EmptyAnalyticsView({ title, description }: { title: string; description: string }) {
-  return <main className="subpage"><div className="page-heading"><div><span>LIVE DATA REQUIRED</span><h1>{title}</h1><p>{description}</p></div><Database/></div>
+  return <main className="subpage"><div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div><Database/></div>
     <div className="analytics-empty"><Activity/><strong>샘플 데이터는 표시하지 않습니다</strong><p>홈에서 YouTube 실데이터 연결 상태를 확인한 뒤 다시 열어 주세요.</p></div>
   </main>;
 }
@@ -717,7 +718,7 @@ function HistoryPanel({ video, region, hours = 168, periodLabel = "7일" }: {
           : "현재 스냅샷만 표시합니다.";
 
   return <section className="selected-panel">
-    <div className="section-head"><div><span>SELECTED SIGNAL</span><h2>선택한 콘텐츠 추이</h2></div>
+    <div className="section-head"><div><h2>선택한 콘텐츠 추이</h2></div>
       <div className="metric"><small>{hasHistory ? `${periodLabel} 순위 변화` : "현재 순위"}</small><strong>{hasHistory ? changeText : `#${video.rank}`}</strong></div>
     </div>
     <div className={`history-status ${historyState}`}><Database/>{stateText}</div>
@@ -752,7 +753,7 @@ function SeriesView({ videos, region }: { videos: TrendVideo[]; region: TrendReg
     return <EmptyAnalyticsView title="영상 시계열 추이" description="실시간 인기 영상이 연결되면 순위·조회 속도·가속도 추이를 표시합니다."/>;
   }
   return <main className="subpage">
-    <div className="page-heading"><div><span>TIME SERIES</span><h1>영상 시계열 추이</h1><p>순위와 조회수의 변화 속도를 함께 비교합니다.</p></div><Clock3 /></div>
+    <div className="page-heading"><div><h1>영상 시계열 추이</h1><p>순위와 조회수의 변화 속도를 함께 비교합니다.</p></div><Clock3 /></div>
     <section className="control-card">
       <label><span><Search /> 분석할 영상</span><select value={videoId} onChange={(event) => setVideoId(event.target.value)}>
         {videos.map((item) => <option key={item.id} value={item.id}>{item.rank}위 · {item.title}</option>)}
@@ -842,7 +843,7 @@ function ShareView({ videos, isLive, region, regionLabel }: {
       : "D1에 스냅샷이 축적되면 7일 카테고리 점유율과 진입·이탈 리포트가 자동으로 활성화됩니다.",
   };
   return <main className="subpage">
-    <div className="page-heading"><div><span>CATEGORY PULSE</span><h1>점유율 · 리포트</h1><p>현재 인기 영상의 분야 구성을 읽습니다.</p></div><BarChart3 /></div>
+    <div className="page-heading"><div><h1>점유율 · 리포트</h1><p>현재 인기 영상의 분야 구성을 읽습니다.</p></div><BarChart3 /></div>
     <div className="share-grid">
       <section className="chart-box large"><div className="section-head compact"><div><span>SHARE</span><h2>카테고리 점유율</h2></div>
         <div className="legend"><i className="music"/>음악 <i className="ent"/>엔터 <i className="game"/>게임 <i className="tech"/>기술</div></div>
@@ -869,7 +870,7 @@ function ShareView({ videos, isLive, region, regionLabel }: {
 }
 
 function ThemeDialog({ open, onOpenChange, theme, onTheme }: { open:boolean; onOpenChange:(open:boolean)=>void; theme:string; onTheme:(theme:string)=>void }) {
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="trend-dialog"><DialogHeader><span className="dialog-kicker">COLOR SIGNAL</span><DialogTitle>화면 테마 선택</DialogTitle><DialogDescription>선택은 이 브라우저에 저장됩니다.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="trend-dialog"><DialogHeader><DialogTitle>화면 테마 선택</DialogTitle><DialogDescription>선택은 이 브라우저에 저장됩니다.</DialogDescription></DialogHeader>
     <div className="theme-grid">{themes.map((item) => <button key={item.id} className={theme === item.id ? "theme-card active" : "theme-card"} onClick={() => onTheme(item.id)}><span className="swatches">{item.colors.map((color) => <i key={color} style={{ background:color }}/>)}</span><b>{item.name}</b>{theme === item.id && <Check/>}</button>)}</div>
   </DialogContent></Dialog>;
 }
@@ -897,6 +898,8 @@ export default function Home() {
   const [collectorState, setCollectorState] = useState<"loading" | "ready" | "unavailable">("loading");
 
   useEffect(() => {
+    const requestedTab = radarHomeTab(new URLSearchParams(window.location.search).get("tab"));
+    if (requestedTab !== "home") window.setTimeout(() => setActiveTab(requestedTab), 0);
     const storedTheme = window.localStorage.getItem("yt-trend-theme");
     if (storedTheme && themes.some((item) => item.id === storedTheme)) {
       window.setTimeout(() => setTheme(storedTheme), 0);
@@ -1111,17 +1114,21 @@ export default function Home() {
   return <div className="trend-app" data-theme={theme}>
     <Tabs value={activeTab} onValueChange={setActiveTab} className="app-tabs">
       <header className="topbar">
-        <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span><b>PULSETUBE</b><small>RADAR</small></span></button>
-        <TabsList className="top-tabs"><TabsTrigger value="home">홈</TabsTrigger><TabsTrigger value="early">Early Signals</TabsTrigger><TabsTrigger value="keywords">Keywords</TabsTrigger><TabsTrigger value="series">시계열 추이</TabsTrigger><TabsTrigger value="share">점유율 · 리포트</TabsTrigger></TabsList>
+        <button className="brand" onClick={showHome} aria-label="홈으로"><span className="brand-mark"><TrendingUp/></span><span className="brand-wordmark">PulseTube <b>Radar</b></span></button>
+        <nav className="primary-nav" aria-label="서비스 메뉴"><TabsList variant="line" className="top-tabs">{RADAR_HOME_TABS.map(t=><TabsTrigger key={t.id} value={t.id}>{t.label}</TabsTrigger>)}</TabsList><a className="top-discovery" href="/opportunities">콘텐츠 탐색 <ArrowRight aria-hidden="true"/></a></nav>
         <div className="region-switch" aria-label="분석 국가 선택">
           {TREND_REGIONS.map((item) => <button key={item.code} className={region === item.code ? "active" : ""} onClick={() => selectRegion(item.code)}>{item.label}</button>)}
         </div>
         <DataStatusControl meta={statusMeta} regionLabel={activeRegion.label} categoryLabel={statusCategoryLabel} collectorStatus={collectorStatus} collectorState={collectorState} freshness={dataFreshness}/><div className="top-actions"><button onClick={refresh} aria-label="새로고침"><RefreshCw className={refreshing?"spin":""}/><span>새로고침</span></button><button onClick={()=>setThemeOpen(true)} aria-label="테마"><Palette/><span>테마</span></button></div>
       </header>
       <TabsContent value="home" className="tab-content">
+        <section className="discovery-launch" aria-label="콘텐츠 탐색 바로가기">
+          <a className="opp-home-entry" href="/opportunities"><span><b>콘텐츠 기회 탐색</b><small>한국·일본·미국 비교</small></span><ArrowRight aria-hidden="true"/></a>
+          <nav className="discovery-shortcuts" aria-label="탐색 유형">{DISCOVERY_SECTIONS.map(item=><a key={item.id} href={discoveryHref(item.id)}>{item.label}<ChevronRight aria-hidden="true"/></a>)}</nav>
+        </section>
         {heroVideo ? <Hero video={heroVideo} isSelection={Boolean(selected)} isSignalLead={isSignalLead} onClear={()=>setSelected(null)} scopeLabel={categoryVideos ? activeCategory?.label : undefined} regionLabel={activeRegion.label}/> : <DataUnavailableHero loading={dataLoading} error={dataError} refreshing={refreshing} onRetry={()=>void refresh()} regionLabel={activeRegion.label}/>}
         <DataStatusAlert freshness={dataFreshness} collectorStatus={collectorStatus} onRetry={()=>void refresh()}/>
-        <a className="opp-home-entry" href="/opportunities"><span><b>콘텐츠 기회 탐색 <em>실험실</em></b><small>해외 선행 · 상승 소재 · 소규모 채널 · 카테고리</small></span><ArrowLeft style={{transform:"rotate(180deg)"}} aria-hidden="true"/></a>
+
         {selected&&<HistoryPanel video={selected} region={region}/>}
         {metricVideos.length>0&&<section className="insight-band" aria-label="현재 스냅샷"><div><Flame/><span>음악 비중</span><b>{musicShare}%</b><em>현재</em></div><div><TrendingUp/><span>{(fastestAcceleration?.sampleCount ?? 1)>=3?"최대 조회 가속":"조회 속도"}</span><b>{(fastestAcceleration?.sampleCount ?? 1)>=3?accelerationText(fastestAcceleration):`${fmt(fastest.velocity)}/시`}</b></div><div><Radio/><span>가장 많은 분야</span><b>{dominantCategory}</b></div><div><Database/><span>{activeCategory?"현재 분석 대상":"통합 신호 분석"}</span><b>{activeCategory?metricVideos.length:(signalFeed?.analysisCount??metricVideos.length)}개 영상</b><em>{!activeCategory&&signalFeed?`${signalFeed.scopeCount}개 범위`:"현재 피드"}</em></div></section>}
         <div className="home-layout"><aside className="sidebar"><button className={focus===null&&!activeCategory?"active":""} onClick={showHome}><span>⌂</span> 홈</button>
