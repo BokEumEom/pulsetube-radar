@@ -27,44 +27,31 @@ def active():
  if len(deploy)!=1 or deploy[0].get("percentage")!=100:raise RuntimeError("Unexpected production version split")
  v=api("GET",f"/workers/scripts/{NAME}/versions/"+deploy[0]["version_id"])
  return v,(v.get("resources") or {}).get("bindings") or []
-# Only read D1; no schema or data changes.
 target="05302800-b34f-4aa9-874b-f91c83fcf194"
 def measured(sql,params=()):
  if not sql.lstrip().upper().startswith(("SELECT","WITH","EXPLAIN")):raise RuntimeError("read-only")
  res=api("POST",f"/d1/database/{target}/query",{"sql":sql,"params":list(params)})
  if len(res)!=1 or not res[0].get("success"):raise RuntimeError("query failed")
- obj=res[0]
- meta=obj.get("meta",{})
- return obj["results"],{k:meta.get(k) for k in ("rows_read","rows_written","duration")}
-bounds,_=measured("SELECT captured_bucket,captured_at FROM youtube_packed_channel_baselines WHERE region=? ORDER BY captured_bucket DESC LIMIT 2",("KR",))
-assert len(bounds)==2 and bounds[0]["captured_at"]>bounds[1]["captured_at"]
-lo,hi=bounds[1]["captured_at"],bounds[0]["captured_at"]
-base="""WITH latest AS (
- SELECT r.video_id,r.channel,r.views_per_hour,s.captured_at,
- ROW_NUMBER() OVER (PARTITION BY r.video_id ORDER BY s.captured_at DESC,
- CASE WHEN s.scope='all' THEN 0 ELSE 1 END,r.momentum_score DESC,r.rank ASC,s.scope ASC) n
- FROM youtube_snapshots s JOIN youtube_rankings r ON r.snapshot_id=s.id
- WHERE s.region=? AND s.captured_at>=? AND s.captured_at<=?
- ) SELECT video_id,channel,views_per_hour,captured_at FROM latest WHERE n=1"""
-new="""WITH candidates AS MATERIALIZED (
- SELECT s.captured_at,s.scope,p.rows_json FROM youtube_snapshots s
- JOIN youtube_snapshot_payloads p ON p.snapshot_id=s.id
- WHERE s.region=? AND s.captured_at>=? AND s.captured_at<=?
- ), expanded AS (
- SELECT json_extract(m.metadata_json,'$[0]') video_id,
- json_extract(m.metadata_json,'$[2]') channel,
- json_extract(j.value,'$[7]') views_per_hour,c.captured_at,
- ROW_NUMBER() OVER (PARTITION BY json_extract(m.metadata_json,'$[0]') ORDER BY c.captured_at DESC,
- CASE WHEN c.scope='all' THEN 0 ELSE 1 END,json_extract(j.value,'$[13]') DESC,json_extract(j.value,'$[1]') ASC,c.scope ASC) n
- FROM candidates c CROSS JOIN json_each(c.rows_json) j
- CROSS JOIN youtube_video_metadata m WHERE m.id=json_extract(j.value,'$[0]')
- ) SELECT video_id,channel,views_per_hour,captured_at FROM expanded WHERE n=1"""
-p=("KR",lo,hi)
-a,ma=measured(base,p);b,mb=measured(new,p)
-same=sorted(a,key=lambda x:x["video_id"])==sorted(b,key=lambda x:x["video_id"])
-print("BASELINE_QUERY_COMPARISON",json.dumps({"region":"KR","elapsed_seconds":hi-lo,"old":ma,"new":mb,"size_old":len(a),"size_new":len(b),"identical":same}),flush=True)
-assert same and len(a)>0
-# Read-only query plans contain no data values.
-for label,q in (("old",base),("new",new)):
- rows,_=measured("EXPLAIN QUERY PLAN "+q,p)
- print("BASELINE_QUERY_PLAN",json.dumps({"kind":label,"plan":[r.get("detail") for r in rows]}),flush=True)
+ obj=res[0];m=obj.get("meta",{})
+ return obj["results"],{k:m.get(k) for k in ("rows_read","rows_written","duration")}
+now=int(datetime.datetime.fromisoformat("2026-12-25T02:00:24+00:00").timestamp())
+q="""SELECT older.id FROM youtube_snapshots older
+ WHERE older.captured_at < ? AND EXISTS (
+ SELECT 1 FROM youtube_snapshots newer
+ WHERE newer.region=older.region AND newer.scope=older.scope
+ AND newer.captured_at > older.captured_at
+ AND newer.captured_at < (CAST(older.captured_at / 3600 AS INTEGER) + 1) * 3600
+ ) ORDER BY older.captured_at LIMIT ?"""
+checks=[
+ ("prune_duplicate_hour_candidates",q,(now-86400,27)),
+ ("prune_expired_snapshots","SELECT id FROM youtube_snapshots WHERE captured_at < ? ORDER BY captured_at ASC LIMIT ?",(now-30*86400,27)),
+ ("collector_status_latest_success","SELECT completed_at FROM youtube_collector_runs WHERE status='success' AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 1",()),
+ ("collector_status_latest_started","SELECT id,trigger,status,started_at,completed_at,scopes_total,scopes_succeeded,videos_collected,quota_units,error_summary FROM youtube_collector_runs ORDER BY started_at DESC LIMIT 1",()),
+ ("storage_status_kr","SELECT COUNT(*) AS snapshot_count,MIN(captured_at) AS first_captured_at,MAX(captured_at) AS latest_captured_at FROM youtube_snapshots WHERE region=?",("KR",)),
+ ("recent_payload_size","SELECT SUM(length(p.rows_json)) AS payload_chars,COUNT(*) n FROM youtube_snapshots s JOIN youtube_snapshot_payloads p ON p.snapshot_id=s.id WHERE s.region=? AND s.captured_at>=? AND s.captured_at<=?",("KR",now-60,now))
+]
+for label,q,p in checks:
+ a,m=measured(q,p)
+ print("READ_COST",json.dumps({"label":label,"metrics":m,"result_count":len(a),"payload_size":a[0] if label=="recent_payload_size" and a else None}),flush=True)
+ plan,_=measured("EXPLAIN QUERY PLAN "+q,p)
+ print("QUERY_PLAN",json.dumps({"label":label,"plan":[r.get("detail") for r in plan]}),flush=True)
