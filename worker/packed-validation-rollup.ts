@@ -6,9 +6,16 @@ const INTERVAL = 4 * 3600;
 const HORIZON_HOURS = 12;
 const MARKETS: TrendRegion[] = ["KR", "US", "JP"];
 
+// Workers may deliver the cron timestamp with seconds within its scheduled minute.
+function validationRefreshSlot(scheduledAt: number): number | null {
+  if (!Number.isSafeInteger(scheduledAt) || scheduledAt < 0) return null;
+  const minute = Math.floor(scheduledAt / 60) * 60;
+  return minute % INTERVAL === 0 ? minute : null;
+}
+
 export function validationRefreshRegion(scheduledAt: number): TrendRegion | null {
-  if (!Number.isSafeInteger(scheduledAt) || scheduledAt < 0 || scheduledAt % INTERVAL !== 0) return null;
-  return MARKETS[(scheduledAt / INTERVAL) % MARKETS.length];
+  const slot = validationRefreshSlot(scheduledAt);
+  return slot === null ? null : MARKETS[(slot / INTERVAL) % MARKETS.length];
 }
 
 type Validation = Awaited<ReturnType<typeof readSignalValidation>>;
@@ -26,7 +33,8 @@ export async function readValidationRollup(db: D1Database, region: TrendRegion) 
 }
 
 export async function refreshValidationRollup(db: D1Database, region: TrendRegion, scheduledAt: number) {
-  if (validationRefreshRegion(scheduledAt) !== region) return;
+  const slot = validationRefreshSlot(scheduledAt);
+  if (slot === null || validationRefreshRegion(slot) !== region) return;
   // Claim this market/slot atomically, before the expensive scan. A failed
   // attempt leaves the old result intact and waits for the next slot, rather
   // than letting duplicate cron deliveries repeat the scan.
@@ -34,13 +42,13 @@ export async function refreshValidationRollup(db: D1Database, region: TrendRegio
     `INSERT INTO youtube_packed_validation_rollups(region,attempted_slot) VALUES(?,?)
      ON CONFLICT(region) DO UPDATE SET attempted_slot=excluded.attempted_slot
      WHERE attempted_slot < excluded.attempted_slot`,
-  ).bind(region,scheduledAt).run();
+  ).bind(region,slot).run();
   if (!claim.success) throw new Error("Validation rollup claim failed");
   if (claim.meta.changes !== 1) return;
-  const result = await readSignalValidation(db,region,HORIZON_HOURS,true,scheduledAt);
+  const result = await readSignalValidation(db,region,HORIZON_HOURS,true,slot);
   const saved = await db.prepare(
     `UPDATE youtube_packed_validation_rollups SET as_of=?,result_json=?
      WHERE region=? AND attempted_slot=? AND (as_of IS NULL OR as_of < ?)`,
-  ).bind(scheduledAt,JSON.stringify(result),region,scheduledAt,scheduledAt).run();
+  ).bind(slot,JSON.stringify(result),region,slot,slot).run();
   if (!saved.success) throw new Error("Validation rollup publish failed");
 }
