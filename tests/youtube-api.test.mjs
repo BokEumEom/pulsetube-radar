@@ -116,3 +116,14 @@ test("scheduled collection is a safe no-op until D1 and the API key exist", asyn
 
   assert.equal(waitUntilCalls, 0);
 });
+
+test("built worker exposes raw chart and retains derived analytics approval gate",async()=>{
+ const orig=globalThis.fetch,old=globalThis.caches;const calls=[];
+ globalThis.fetch=async url=>{calls.push(new URL(url));return Response.json({items:[{id:"abcdefghijk",snippet:{title:"Source title",channelTitle:"Source channel",categoryId:"20"},statistics:{viewCount:"1234"}}]})};
+ globalThis.caches={default:{match:async()=>undefined,put:async()=>{}}};
+ try{
+  const resp=await worker.fetch(new Request("https://radar.test/api/youtube/discovery?region=US"),{YT_API_KEY:"unit-only",DB:{prepare(){throw new Error("no D1 access allowed")}}},context);
+  assert.equal(resp.status,200);const body=await resp.json();assert.equal(body.source,"youtube_data_api");assert.equal(body.videos[0].publishedAt,null);assert.equal(body.videos[0].views,1234);assert.ok(!("momentumScore" in body.videos[0]));assert.equal(calls.length,1);
+  const denied=await worker.fetch(new Request("https://radar.test/api/youtube/opportunities"),{},context);assert.equal(denied.status,403);
+ }finally{globalThis.fetch=orig;globalThis.caches=old}
+});
