@@ -1,4 +1,4 @@
-import {projectDiscoveryVideo,withPublicSubscribers,RAW_CATEGORY_OPTIONS,type RawDiscoveryResponse,type RawDiscoveryVideo,type RawRegion} from "../lib/discovery-raw.ts";
+import {projectDiscoveryVideo,withPublicSubscribers,RAW_CATEGORY_OPTIONS,type RawDiscoveryResponse,type RawDiscoveryVideo,type RawRegion} from "../lib/discovery-raw";
 type Context={waitUntil(promise:Promise<unknown>):void};
 type KeyEnv={YT_API_KEY?:string};
 const regions=new Set(["KR","US","JP"]),categories=new Set<string>(RAW_CATEGORY_OPTIONS.map(r=>r[0]));
