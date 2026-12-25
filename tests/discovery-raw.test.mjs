@@ -29,11 +29,11 @@ test('no simulated dataset or toggle is exposed and no approved analytics call f
  assert.doesNotMatch(page,/initialDemo|demo===/);assert.doesNotMatch(board,/opportunityDemo|가상 데이터|\/api\/youtube\/opportunities["']/);assert.match(board,/\/api\/youtube\/discovery/);
 });
 test('raw endpoint validates bounded region/category, shares chart cache and enriches only small-channel mode',async()=>{
- const worker=await import('../worker/discovery-raw.ts');const orig=globalThis.fetch,old=globalThis.caches;const calls=[],map=new Map();
+ const {default:worker}=await import(new URL('../dist/server/index.js',import.meta.url).href);const orig=globalThis.fetch,old=globalThis.caches;const calls=[],map=new Map();
  globalThis.fetch=async url=>{const u=new URL(url);calls.push(u);return Response.json({items:u.pathname.endsWith('/channels')?[{id:fixture.snippet.channelId,statistics:{subscriberCount:'12300',hiddenSubscriberCount:false}}]:[fixture]});};
  globalThis.caches={default:{match:async r=>map.get(r.url)?.clone(),put:async(r,v)=>{map.set(r.url,v.clone());}}};
  const pending=[];const ctx={waitUntil(p){pending.push(p)}};
- const req=path=>worker.handleRawDiscovery(new Request('https://radar.test/api/youtube/discovery'+path),{YT_API_KEY:'test-key',DB:{prepare(){throw Error('must not access D1')}}},ctx);
+ const req=path=>worker.fetch(new Request('https://radar.test/api/youtube/discovery'+path),{YT_API_KEY:'test-key',DB:{prepare(){throw Error('must not access D1')}}},ctx);
  try{
   assert.equal((await req('?region=GB')).status,400);
   assert.equal((await req('?region=KR&category=999')).status,400);
