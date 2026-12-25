@@ -4,6 +4,7 @@ import handler from "vinext/server/app-router-entry";
 import { COLLECTION_INTERVAL_SECONDS, SIGNAL_MAX_AGE_SECONDS, isCollectionSlot } from "./free-tier-policy";
 import { handleRawDiscovery } from "./discovery-raw";
 import { buildOpportunityRadar, validateCohort } from "../lib/opportunity-radar";
+import { prunePackedV2 } from "./packed-retention";
 import { storePackedSignalFeed } from "./packed-signal-feed";
 import { rebuildPackedBaseline } from "./packed-baseline";
 import { readOpportunityCohorts, readOpportunitySubscribers } from "./opportunity-store";
@@ -30,6 +31,7 @@ interface Env {
   ASSETS: Fetcher;
   DB?: D1Database;
   RADAR_STORAGE_LAYOUT?: string;
+  RADAR_PACKED_RETENTION_V2?: string;
   RADAR_OPPORTUNITY_ANALYTICS_APPROVED?: string;
   YT_API_KEY?: string;
   ADSENSE_PUBLISHER_ID?: string;
@@ -713,7 +715,7 @@ const worker = {
     }
 
     if (url.pathname === "/api/youtube/collector-status") {
-      return handleStorageRequest(request, env, ctx, async (db) => readCollectorStatus(db));
+      return handleStorageRequest(request, env, ctx, async (db) => readCollectorStatus(db, env.RADAR_STORAGE_LAYOUT === "packed-v1" && env.RADAR_PACKED_RETENTION_V2 === "1"));
     }
 
     if (url.pathname === "/api/youtube/categories") {
@@ -829,7 +831,11 @@ const worker = {
       }
 
       try {
-        await pruneSnapshots(env.DB!, 30, env.RADAR_STORAGE_LAYOUT === "packed-v1");
+        if (env.RADAR_STORAGE_LAYOUT === "packed-v1" && env.RADAR_PACKED_RETENTION_V2 === "1") {
+          await prunePackedV2(env.DB!, Math.floor(Date.now()/1000));
+        } else {
+          await pruneSnapshots(env.DB!, 30, env.RADAR_STORAGE_LAYOUT === "packed-v1");
+        }
       } catch (error) {
         console.error("Snapshot retention cleanup failed", error);
       }

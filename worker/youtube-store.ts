@@ -3,6 +3,7 @@ import {
   type BreakoutStatus,
   type TrendVideoFormat,
 } from "./trend-metrics";
+import { PACKED_LAST_SUCCESS_SQL } from "./packed-retention";
 import { readPackedSignalFeed } from "./packed-signal-feed";
 import { readPackedBaseline } from "./packed-baseline";
 import { readPackedHistoryRows } from "./packed-history-lookup";
@@ -1035,7 +1036,7 @@ export async function finishCollectorRun(
     .run();
 }
 
-export async function readCollectorStatus(db: D1Database) {
+export async function readCollectorStatus(db: D1Database, packedRetentionV2 = false) {
   const [latest, lastSuccess] = await Promise.all([
     db
       .prepare(
@@ -1047,7 +1048,7 @@ export async function readCollectorStatus(db: D1Database) {
       .first<CollectorRunRow>(),
     db
       .prepare(
-        `SELECT completed_at FROM youtube_collector_runs
+        packedRetentionV2 ? PACKED_LAST_SUCCESS_SQL : `SELECT completed_at FROM youtube_collector_runs
          WHERE status = 'success' AND completed_at IS NOT NULL
          ORDER BY completed_at DESC LIMIT 1`,
       )
