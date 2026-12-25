@@ -343,3 +343,26 @@ test("legacy and rollup cache identities remain distinct; a legacy DB ignores ro
     assert.equal(r.status,200);assert.equal((await r.json()).observedSignals,0);legacy.sqlite.close();
   } finally {globalThis.caches=oldCaches;f.sqlite.close();}
 });
+
+test("late cron seconds preserve actual capture but share a single canonical validation slot", async()=>{
+  const {f,flags,slot,queries}=validationFixture();
+  try {
+    await withUpstream(async()=>{
+      const collect=async time=>{const c=context();await worker.scheduled({scheduledTime:time,cron:COLLECTION_CRON},flags,c);await Promise.all(c.pending);};
+      const count=()=>queries.filter(q=>q.includes("WITH observations AS MATERIALIZED")).length;
+      const jp=slot+28_800_000;
+      await collect(jp+22_000);
+      assert.equal(count(),1);
+      const row=f.sqlite.prepare("SELECT attempted_slot,as_of FROM youtube_packed_validation_rollups WHERE region='JP'").get();
+      assert.equal(row.attempted_slot,jp/1000);assert.equal(row.as_of,jp/1000);
+      assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM youtube_snapshots WHERE captured_at=?").get(jp/1000+22).n,27);
+      await collect(jp+59_000);await collect(jp);
+      assert.equal(count(),1);
+      await collect(jp+60_000);await collect(jp+7_200_000+59_000);
+      assert.equal(count(),1);
+      await collect(jp+14_400_000+59_000);
+      assert.equal(count(),2);
+      assert.equal(f.sqlite.prepare("SELECT attempted_slot FROM youtube_packed_validation_rollups WHERE region='KR'").get().attempted_slot,(jp+14_400_000)/1000);
+    });
+  } finally {f.sqlite.close();}
+});
