@@ -197,3 +197,23 @@ test("packed signal cache shares canonical region keys without writing to D1", a
  });
  fixture.sqlite.close();
 });
+
+test("packed retention v2 is explicit, migrated, and preserves live collector/status", async()=>{
+ const fixture=setup(true);
+ const flags={...env(fixture.db),RADAR_STORAGE_LAYOUT:"packed-v1",RADAR_PACKED_RETENTION_V2:"1"};
+ const now=Math.floor(Date.now()/1000),hour=Math.floor((now-3*86400)/3600)*3600;
+ const insert=fixture.sqlite.prepare("INSERT INTO youtube_snapshots VALUES(?,?,?,?,?,?,?)");
+ insert.run("older","KR","all",null,hour,Math.floor(hour/900),0);
+ insert.run("newer","KR","all",null,hour+2700,Math.floor((hour+2700)/900),0);
+ fixture.sqlite.exec(readFileSync(new URL("../db/packed-retention-v2.sql",import.meta.url),"utf8"));
+ await withUpstream(async calls=>{
+  const slot=Math.floor(Date.now()/7_200_000)*7_200_000;
+  const ctx=context();await worker.scheduled({scheduledTime:slot,cron:COLLECTION_CRON},flags,ctx);await Promise.all(ctx.pending);
+  assert.equal(calls.length,27);assert.equal(fixture.sqlite.prepare("SELECT count(*) n FROM youtube_snapshots WHERE id='older'").get().n,0);
+  assert.equal(fixture.sqlite.prepare("SELECT count(*) n FROM youtube_snapshots WHERE id='newer'").get().n,1);
+  const status=await worker.fetch(new Request("http://localhost/api/youtube/collector-status"),flags,context());
+  assert.equal(status.status,200);const body=await status.json();assert.equal(body.latestRun.scopesSucceeded,27);
+  assert.ok(body.lastSuccessAt);
+ });
+ fixture.sqlite.close();
+});

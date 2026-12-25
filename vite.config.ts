@@ -52,7 +52,7 @@ export default defineConfig(async () => {
     // The Cloudflare dashboard owns production values. Preserve them when the
     // generated Wrangler config is deployed from the connected repository.
     keep_vars: true,
-    vars: { RADAR_STORAGE_LAYOUT: layout },
+    vars: { RADAR_STORAGE_LAYOUT: layout, RADAR_PACKED_RETENTION_V2: layout === "packed-v1" && process.env.RADAR_PACKED_RETENTION_V2 === "1" ? "1" : "0" },
     secrets: {
       required: ["YT_API_KEY"],
     },
