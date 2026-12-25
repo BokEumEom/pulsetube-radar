@@ -5,6 +5,7 @@ import { COLLECTION_INTERVAL_SECONDS, SIGNAL_MAX_AGE_SECONDS, isCollectionSlot }
 import { handleRawDiscovery } from "./discovery-raw";
 import { buildOpportunityRadar, validateCohort } from "../lib/opportunity-radar";
 import { prunePackedV2 } from "./packed-retention";
+import { readValidationRollup, refreshValidationRollup, validationRefreshRegion } from "./packed-validation-rollup";
 import { storePackedSignalFeed } from "./packed-signal-feed";
 import { rebuildPackedBaseline } from "./packed-baseline";
 import { readOpportunityCohorts, readOpportunitySubscribers } from "./opportunity-store";
@@ -32,6 +33,7 @@ interface Env {
   DB?: D1Database;
   RADAR_STORAGE_LAYOUT?: string;
   RADAR_PACKED_RETENTION_V2?: string;
+  RADAR_PACKED_VALIDATION_ROLLUP_V1?: string;
   RADAR_OPPORTUNITY_ANALYTICS_APPROVED?: string;
   YT_API_KEY?: string;
   ADSENSE_PUBLISHER_ID?: string;
@@ -517,6 +519,7 @@ async function handleStorageRequest(
       // Keep supported user-visible periods, not unbounded custom cache keys.
       const path=requestUrl.pathname;
       const params=new URLSearchParams({layout:"packed-v1"});
+      if(path==="/api/youtube/signal-validation"&&env.RADAR_PACKED_VALIDATION_ROLLUP_V1==="1") params.set("validation","rollup-v1");
       if(path!=="/api/youtube/collector-status") params.set("region",requestedRegion(requestUrl));
       if(["/api/youtube/history","/api/youtube/category-trends","/api/youtube/churn","/api/youtube/rising-keywords"].includes(path)) {
         const hours=requestedHours(requestUrl);
@@ -541,7 +544,7 @@ async function handleStorageRequest(
     if(requestUrl.pathname==="/api/youtube/collector-status") ttl=Math.min(ttl,30);
     // Retrospective weekly analysis is not the live ranking. Keep its
     // expensive, fixed-range results longer at the edge; no HTTP D1 writes.
-    if(packed&&requestUrl.pathname==="/api/youtube/signal-validation") ttl=1800;
+    if(packed&&requestUrl.pathname==="/api/youtube/signal-validation") ttl=env.RADAR_PACKED_VALIDATION_ROLLUP_V1==="1" ? 300 : 1800;
     if(packed&&requestUrl.pathname==="/api/youtube/rising-keywords"&&requestedHours(requestUrl)===168) ttl=900;
     if(requestUrl.pathname==="/api/youtube/signals") {
       const captured=(data as {capturedAt?:string|null}).capturedAt;
@@ -703,7 +706,11 @@ const worker = {
     if (url.pathname === "/api/youtube/signal-validation") {
       return handleStorageRequest(request, env, ctx, async (db, requestUrl) => {
         const region = requestedRegion(requestUrl);
-        return { region, ...(await readSignalValidation(db, region, 12, env.RADAR_STORAGE_LAYOUT === "packed-v1")) };
+        const packed = env.RADAR_STORAGE_LAYOUT === "packed-v1";
+        const result = packed && env.RADAR_PACKED_VALIDATION_ROLLUP_V1 === "1"
+          ? await readValidationRollup(db, region)
+          : await readSignalValidation(db, region, 12, packed);
+        return { region, ...result };
       });
     }
 
@@ -787,6 +794,7 @@ const worker = {
         collectionJobs.map((job) => collectScope(env, job.region, job.categoryId, capturedAtSeconds)),
       );
       let scopesSucceeded = 0;
+      const regionSucceeded = new Map<TrendRegion, number>();
       let videosCollected = 0;
       const errors: string[] = [];
       results.forEach((result, index) => {
@@ -803,6 +811,7 @@ const worker = {
           );
         } else if (result.value.stored) {
           scopesSucceeded += 1;
+          regionSucceeded.set(job.region,(regionSucceeded.get(job.region) ?? 0)+1);
           videosCollected += result.value.videos.length;
         } else {
           errors.push(
@@ -858,6 +867,18 @@ const worker = {
             // Collection completion is recorded separately; a read-model
             // failure cannot undo or hide the safely stored scope data.
             console.error("Packed baseline refresh failed", region.code, message);
+          }
+        }
+        if (env.RADAR_PACKED_VALIDATION_ROLLUP_V1 === "1") {
+          const region = validationRefreshRegion(capturedAtSeconds);
+          // A partial selected-market run must not displace the previous
+          // retrospective result. Other markets' failures do not block it.
+          if (region && regionSucceeded.get(region) === categoryIds.length) {
+            try {
+              await refreshValidationRollup(env.DB!,region,capturedAtSeconds);
+            } catch (error) {
+              console.error("Packed validation rollup refresh failed",region,error);
+            }
           }
         }
       }

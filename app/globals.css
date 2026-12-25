@@ -234,3 +234,5 @@
 /* Keep the full-width production lead image; only the surrounding navigation and metrics changed. */
 .home-layout{margin-top:20px}
 @media(max-width:780px){.home-layout{margin-top:14px}}
+
+.validation-asof{margin:0 0 6px;color:var(--muted-fg);font-size:11px;text-align:right;font-variant-numeric:tabular-nums}

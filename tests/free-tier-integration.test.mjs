@@ -217,3 +217,105 @@ test("packed retention v2 is explicit, migrated, and preserves live collector/st
  });
  fixture.sqlite.close();
 });
+
+function validationFixture() {
+  const f=setup(true);
+  f.sqlite.exec("DROP TABLE youtube_packed_validation_rollups");
+  f.sqlite.exec(readFileSync(new URL("../db/packed-validation-rollup.sql",import.meta.url),"utf8"));
+  const queries=[];
+  let failAggregate=false;
+  const db={...f.db,prepare(sql){queries.push(sql);if(failAggregate&&sql.includes("WITH observations AS MATERIALIZED"))throw Error("validation aggregate unavailable");return f.db.prepare(sql);}};
+  const flags={...env(db),RADAR_STORAGE_LAYOUT:"packed-v1",RADAR_PACKED_VALIDATION_ROLLUP_V1:"1"};
+  const slot=Math.floor(Date.now()/43_200_000)*43_200_000;
+  const signalAt=slot/1000-2*86400;
+  f.sqlite.prepare("INSERT INTO youtube_video_metadata VALUES(?,?,?)").run("rollup-meta",JSON.stringify(["rollupvideo1","Real-shaped test","Channel","10","Music","","","[]",null]),Math.floor(signalAt/86400));
+  for(const [at,rank,status] of [[signalAt,15,"EARLY"],[signalAt+7200,7,"STEADY"]]){
+    const id="rollup-KR-"+at;
+    f.sqlite.prepare("INSERT INTO youtube_snapshots VALUES(?,?,?,?,?,?,?)").run(id,"KR","all",null,at,Math.floor(at/900),1);
+    f.sqlite.prepare("INSERT INTO youtube_snapshot_payloads VALUES(?,?)").run(id,JSON.stringify([["rollup-meta",rank,null,null,0,100,2,10,0,0,3,90,70,80,status,300,"LONG_FORM",8]]));
+  }
+  return {f,flags,slot,queries,fail(){failAggregate=true;}};
+}
+const validationRequest=(flags,region="KR")=>worker.fetch(new Request("http://localhost/api/youtube/signal-validation?region="+region),flags,context());
+
+test("optimized validation HTTP only uses shared PK result; missing result is not zero; raw flag-off remains exact",async()=>{
+  const {f,flags,queries}=validationFixture();
+  const before=f.writes;
+  const result=await validationRequest(flags);
+  const body=await result.json();
+  assert.equal(result.status,200);
+  assert.equal(body.status,"gathering");assert.equal(body.observedSignals,null);assert.equal(body.asOf,null);
+  assert.equal(queries.length,1);assert.match(queries[0],/youtube_packed_validation_rollups/);
+  assert.equal(f.writes,before);
+  const old=await validationRequest({...flags,RADAR_PACKED_VALIDATION_ROLLUP_V1:"0"});
+  const exact=await old.json();assert.equal(exact.observedSignals,1);assert.equal(exact.top10Hits,1);assert.equal(exact.risingHits,1);assert.equal(exact.averageLeadHours,2);
+  f.sqlite.close();
+});
+
+test("cron materializes exact retrospective result once per market slot, preserving prior result on aggregate failure",async()=>{
+  const {f,flags,slot,queries,fail}=validationFixture();
+  await withUpstream(async()=>{
+    async function collect(time){const c=context();await worker.scheduled({scheduledTime:time,cron:COLLECTION_CRON},flags,c);await Promise.all(c.pending);}
+    const count=()=>queries.filter(q=>q.includes("WITH observations AS MATERIALIZED")).length;
+    await collect(slot);
+    assert.equal(count(),1);
+    const r=await validationRequest(flags);const a=await r.json();
+    assert.equal(a.status,"ready");assert.equal(a.asOf,new Date(slot).toISOString());
+    assert.deepEqual([a.observedSignals,a.top10Hits,a.risingHits,a.averageLeadHours],[1,1,1,2]);
+    await collect(slot);assert.equal(count(),1);
+    const missing=await validationRequest(flags,"US");assert.equal((await missing.json()).status,"gathering");
+    await collect(slot+7_200_000);assert.equal(count(),1);
+    await collect(slot+14_400_000);assert.equal(count(),2);assert.equal((await (await validationRequest(flags,"US")).json()).observedSignals,0);
+    await collect(slot+28_800_000);assert.equal(count(),3);assert.equal((await (await validationRequest(flags,"JP")).json()).status,"ready");
+    fail();await collect(slot+43_200_000);assert.equal(count(),4);
+    assert.deepEqual(await (await validationRequest(flags)).json(),a);
+    await collect(slot+43_200_000);assert.equal(count(),4);
+  });
+  f.sqlite.close();
+});
+
+test("missing rollout schema gives storage error instead of expensive fallback",async()=>{
+  const f=setup(true);f.sqlite.exec("DROP TABLE youtube_packed_validation_rollups");const queries=[];
+  const flags={...env({...f.db,prepare(sql){queries.push(sql);return f.db.prepare(sql);}}),RADAR_STORAGE_LAYOUT:"packed-v1",RADAR_PACKED_VALIDATION_ROLLUP_V1:"1"};
+  const response=await validationRequest(flags);
+  assert.equal(response.status,503);assert.equal(queries.length,1);assert.match(queries[0],/youtube_packed_validation_rollups/);assert.equal(f.writes,0);
+  f.sqlite.close();
+});
+
+test("partial selected market preserves rollup; unrelated market failure does not block its refresh",async()=>{
+  const {f,flags,slot,queries}=validationFixture();
+  await withUpstream(async()=>{
+    const upstream=globalThis.fetch;
+    let failingMarket="JP";
+    globalThis.fetch=async req=>{
+      const u=new URL(req);
+      if(u.searchParams.get("regionCode")===failingMarket&&u.searchParams.get("videoCategoryId")==="10") throw Error("one scope unavailable");
+      return upstream(req);
+    };
+    const collect=async t=>{const c=context();await worker.scheduled({scheduledTime:t,cron:COLLECTION_CRON},flags,c);await Promise.all(c.pending);};
+    try {
+      await collect(slot);
+      const initial=await (await validationRequest(flags)).json();assert.equal(initial.status,"ready");
+      failingMarket="KR";
+      await collect(slot+43_200_000);
+      assert.deepEqual(await (await validationRequest(flags)).json(),initial);
+      assert.equal(queries.filter(q=>q.includes("WITH observations AS MATERIALIZED")).length,1);
+    } finally {globalThis.fetch=upstream;}
+  });
+  f.sqlite.close();
+});
+
+test("legacy and rollup cache identities remain distinct; a legacy DB ignores rollup flag",async()=>{
+  const {f,flags}=validationFixture();
+  const oldCaches=globalThis.caches;
+  const cacheMap=new Map();
+  globalThis.caches={default:{match:async r=>cacheMap.get(r.url)?.clone(),put:async(r,res)=>{cacheMap.set(r.url,res.clone());}}};
+  try {
+    const ctx=context(),url=new Request("http://localhost/api/youtube/signal-validation?region=KR");
+    const legacyPacked=await worker.fetch(url,{...flags,RADAR_PACKED_VALIDATION_ROLLUP_V1:"0"},ctx);
+    await Promise.all(ctx.pending);assert.equal((await legacyPacked.json()).observedSignals,1);
+    const rolled=await validationRequest(flags);assert.equal((await rolled.json()).status,"gathering");
+    const legacy=setup(); const r=await validationRequest({...env(legacy.db),RADAR_PACKED_VALIDATION_ROLLUP_V1:"1"});
+    assert.equal(r.status,200);assert.equal((await r.json()).observedSignals,0);legacy.sqlite.close();
+  } finally {globalThis.caches=oldCaches;f.sqlite.close();}
+});

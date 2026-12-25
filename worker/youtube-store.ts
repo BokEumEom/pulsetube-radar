@@ -893,8 +893,9 @@ export async function readSignalValidation(
   region: TrendRegion,
   horizonHours = 12,
   packed = false,
+  asOf = Math.floor(Date.now() / 1000),
 ) {
-  const now = Math.floor(Date.now() / 1000);
+  const now = asOf;
   const horizonSeconds = horizonHours * 3600;
   const windowFrom = now - 7 * 24 * 3600;
   const matureBefore = now - horizonSeconds;
