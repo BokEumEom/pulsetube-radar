@@ -5,7 +5,7 @@ import datetime,json,os,time,urllib.request,urllib.error,urllib.parse
 ACCOUNT="28f5e0605e780c9c3db74e0611fff959"
 BASE=f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 NAME="pulsetube-radar"
-COMMIT="f033f84d16011b30e3906156ee55c08807f00a0d"
+COMMIT="ece2a892af1a8b3e0a74f468cb8d5f359b0303cb"
 SLOT=int(datetime.datetime.fromisoformat("2026-12-25T00:00:00+00:00").timestamp())
 BUCKET=SLOT//900
 def api(method,path,body=None):
@@ -51,7 +51,7 @@ for _ in range(30):
    version,bindings=active()
    d=[x for x in bindings if x.get("name")=="DB" and x.get("type")=="d1"]
    layout=next((x.get("text") for x in bindings if x.get("name")=="RADAR_STORAGE_LAYOUT"),None)
-   if len(d)==1 and target in (d[0].get("database_id"),d[0].get("id")) and layout=="packed-v1" and version.get("id")!="782573fe-1697-4d55-b5fd-2c7e8ad60ce9":
+   if len(d)==1 and target in (d[0].get("database_id"),d[0].get("id")) and layout=="packed-v1" and version.get("id")!="a5462330-431d-4f35-8dea-821613c7504d":
     got=True;break
  time.sleep(10)
 if not got:raise RuntimeError("Deployment did not activate the exact packed DB/layout")
