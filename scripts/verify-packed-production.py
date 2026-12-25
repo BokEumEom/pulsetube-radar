@@ -19,25 +19,16 @@ def api(method,path,body=None):
  return result["result"]
 
 target="05302800-b34f-4aa9-874b-f91c83fcf194"
-def label(q):
- q=" ".join((q or "").upper().split())
- if "WITH DEDUPED AS" in q and "TAGS_JSON" in q and "PARTITION BY S.CAPTURED_BUCKET" in q:return "rising_keywords"
- if "OBSERVED_SIGNALS" in q and ("TOP10_AT" in q or "SIGNAL_CANDIDATES" in q):return "signal_validation"
- if "CAPTURED_HOUR" in q and "CATEGORY_NAME" in q:return "category_trends"
- if "VIDEO_IDS" in q or "HOUR_CANDIDATES" in q:return "churn_or_packed_ids"
- if "RANKED_POINTS" in q or ("YOUTUBE_SNAPSHOT_PAYLOADS" in q and "MATCHED" in q):return "history_or_packed_lookup"
- if "WITH LATEST AS" in q and "PARTITION BY R.VIDEO_ID" in q:return "baseline_incremental"
- if "WITH DEDUPED AS" in q:return "latest_signals"
- if "YOUTUBE_COLLECTOR_RUNS" in q:return "collector_status"
- if "YOUTUBE_SNAPSHOTS" in q and "SNAPSHOT_COUNT" in q:return "storage_status"
- if "YOUTUBE_PACKED_SIGNAL_FEED" in q:return "packed_feed"
- if "YOUTUBE_PACKED_CHANNEL_BASELINES" in q:return "packed_baseline"
- if "YOUTUBE_VIDEO_METADATA" in q:return "metadata"
- if "YOUTUBE_SNAPSHOT_PAYLOADS" in q:return "payload"
- if "YOUTUBE_SNAPSHOTS" in q:return "snapshot"
- return "other"
-for title,start,end in [("idle_25m","2026-12-25T05:30:00Z","2026-12-25T05:55:00Z"),("optimized_collection","2026-12-25T05:59:30Z","2026-12-25T06:05:00Z"),("past_6h","2026-12-25T00:00:00Z","2026-12-25T06:10:00Z")]:
- p=urllib.parse.urlencode({"database_id":target,"since":start,"until":end,"order_by":"rows_read","limit":100})
- r=api("GET","/d1/insights/queries?"+p)
- records=[{"label":label(z.get("query")),"reads":z.get("rows_read",0),"writes":z.get("rows_written",0),"execs":z.get("executions",0)} for z in r]
- print("QUERY_SHAPES",json.dumps({"window":title,"count":len(records),"top":sorted(records,key=lambda x:x["reads"] or 0,reverse=True)[:20]}),flush=True)
+old="WITH observations AS MATERIALIZED (\n SELECT s.scope,r.video_id,s.captured_at,r.rank,r.momentum_score,r.breakout_status\n FROM youtube_snapshots s JOIN youtube_rankings r ON r.snapshot_id=s.id\n WHERE s.region=? AND s.captured_at>=? AND s.captured_at<=?\n ),signal_candidates AS (\n SELECT scope,video_id,captured_at AS signal_at,rank AS signal_rank,momentum_score,\n ROW_NUMBER() OVER(PARTITION BY scope,video_id ORDER BY captured_at ASC) signal_priority\n FROM observations WHERE captured_at<=? AND breakout_status IN ('EARLY','BREAKOUT')\n ),signals AS (\n SELECT scope,video_id,signal_at,signal_rank,momentum_score FROM signal_candidates WHERE signal_priority=1\n ),outcomes AS (\n SELECT signal.scope,signal.video_id,signal.signal_at,signal.signal_rank,signal.momentum_score,\n MIN(later.rank) best_rank,\n MIN(CASE WHEN later.rank<=10 THEN later.captured_at END) top10_at\n FROM signals signal LEFT JOIN observations later\n ON later.scope=signal.scope AND later.video_id=signal.video_id\n AND later.captured_at>signal.signal_at AND later.captured_at<=signal.signal_at+?\n GROUP BY signal.scope,signal.video_id,signal.signal_at,signal.signal_rank,signal.momentum_score\n )\n SELECT COUNT(*) observed_signals,\n SUM(CASE WHEN top10_at IS NOT NULL THEN 1 ELSE 0 END) top10_hits,\n SUM(CASE WHEN best_rank IS NOT NULL AND signal_rank-best_rank>=3 THEN 1 ELSE 0 END) rising_hits,\n AVG(CASE WHEN top10_at IS NOT NULL THEN (top10_at-signal_at)/3600.0 END) average_lead_hours\n FROM outcomes"
+new="WITH raw AS MATERIALIZED (\n SELECT s.scope,s.captured_at,json_extract(j.value,'$[0]') metadata_id,\n json_extract(j.value,'$[1]') rank,json_extract(j.value,'$[13]') momentum_score,\n json_extract(j.value,'$[14]') breakout_status\n FROM youtube_snapshots s JOIN youtube_snapshot_payloads p ON p.snapshot_id=s.id\n JOIN json_each(p.rows_json) j WHERE s.region=? AND s.captured_at>=? AND s.captured_at<=?\n ),signal_candidates AS (\n SELECT r.scope,json_extract(m.metadata_json,'$[0]') video_id,r.captured_at signal_at,r.rank signal_rank,r.momentum_score,\n ROW_NUMBER() OVER(PARTITION BY r.scope,json_extract(m.metadata_json,'$[0]') ORDER BY r.captured_at ASC) signal_priority\n FROM raw r JOIN youtube_video_metadata m ON m.id=r.metadata_id\n WHERE r.captured_at<=? AND r.breakout_status IN ('EARLY','BREAKOUT')\n ),signals AS MATERIALIZED (\n SELECT scope,video_id,signal_at,signal_rank,momentum_score FROM signal_candidates WHERE signal_priority=1\n ),candidate_metadata AS MATERIALIZED (\n SELECT DISTINCT signal.video_id,m.id metadata_id\n FROM signals signal JOIN youtube_video_metadata m ON json_extract(m.metadata_json,'$[0]')=signal.video_id\n ),observations AS MATERIALIZED (\n SELECT r.scope,m.video_id,r.captured_at,r.rank\n FROM raw r JOIN candidate_metadata m ON m.metadata_id=r.metadata_id\n ),outcomes AS (\n SELECT signal.scope,signal.video_id,signal.signal_at,signal.signal_rank,signal.momentum_score,\n MIN(later.rank) best_rank,MIN(CASE WHEN later.rank<=10 THEN later.captured_at END) top10_at\n FROM signals signal LEFT JOIN observations later ON later.scope=signal.scope AND later.video_id=signal.video_id\n AND later.captured_at>signal.signal_at AND later.captured_at<=signal.signal_at+?\n GROUP BY signal.scope,signal.video_id,signal.signal_at,signal.signal_rank,signal.momentum_score\n )\n SELECT COUNT(*) observed_signals,SUM(CASE WHEN top10_at IS NOT NULL THEN 1 ELSE 0 END) top10_hits,\n SUM(CASE WHEN best_rank IS NOT NULL AND signal_rank-best_rank>=3 THEN 1 ELSE 0 END) rising_hits,\n AVG(CASE WHEN top10_at IS NOT NULL THEN (top10_at-signal_at)/3600.0 END) average_lead_hours FROM outcomes"
+def test(q,p):
+ r=api("POST",f"/d1/database/{target}/query",{"sql":q,"params":list(p)})[0]
+ assert r.get("success")
+ m=r.get("meta") or {}
+ return r.get("results"),{k:m.get(k) for k in ("rows_read","rows_written","duration")}
+now=1798178423
+params=("KR",now-7*86400,now,now-12*3600,12*3600)
+a,ma=test(old,params);b,mb=test(new,params)
+same=all((abs(a[0][k]-b[0][k])<0.000001 if isinstance(a[0][k],(int,float)) and isinstance(b[0][k],(int,float)) else a[0][k]==b[0][k]) for k in a[0])
+print("VALIDATION_COMPARISON",json.dumps({"same":same,"old":ma,"new":mb,"observed":a[0]["observed_signals"]}),flush=True)
+assert same
