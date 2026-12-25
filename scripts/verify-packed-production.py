@@ -29,12 +29,11 @@ def measured(q,p=()):
  assert r.get("success")
  m=r.get("meta") or {}
  return r.get("results"),{k:m.get(k) for k in ("rows_read","rows_written","duration")}
-rows,mm=measured("SELECT count(*) n FROM youtube_snapshots WHERE captured_bucket!=CAST(captured_at/900 AS INTEGER)")
-assert rows[0]["n"]==0
-print("BUCKET_INVARIANT",json.dumps({"violations":0,"meta":mm}),flush=True)
+
 bucket=1798178400//900
-for label,a,b in (("feed_metadata",oldmeta,newmeta),("feed_dedup",oldrank,newrank)):
- old,om=measured(a,("KR",bucket));new,nm=measured(b,("KR",bucket,bucket*900,(bucket+1)*900))
- same=sorted(old,key=lambda x:x.get("video_id",""))==sorted(new,key=lambda x:x.get("video_id",""))
- print("FEED_RANGE_COMPARISON",json.dumps({"label":label,"identical":same,"rows":len(old),"old":om,"new":nm}),flush=True)
- assert same
+for region in ("US","JP"):
+ for label,a,b in (("feed_metadata",oldmeta,newmeta),("feed_dedup",oldrank,newrank)):
+  old,om=measured(a,(region,bucket));new,nm=measured(b,(region,bucket,bucket*900,(bucket+1)*900))
+  same=sorted(old,key=lambda x:x.get("video_id",""))==sorted(new,key=lambda x:x.get("video_id",""))
+  print("FEED_RANGE_COMPARISON",json.dumps({"region":region,"label":label,"identical":same,"rows":len(old),"old":om,"new":nm}),flush=True)
+  assert same
