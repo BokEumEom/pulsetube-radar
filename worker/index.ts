@@ -2,6 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { COLLECTION_INTERVAL_SECONDS, SIGNAL_MAX_AGE_SECONDS, isCollectionSlot } from "./free-tier-policy";
+import { handleRawDiscovery } from "./discovery-raw";
 import { buildOpportunityRadar, validateCohort } from "../lib/opportunity-radar";
 import { storePackedSignalFeed } from "./packed-signal-feed";
 import { rebuildPackedBaseline } from "./packed-baseline";
@@ -667,6 +668,8 @@ const worker = {
         return { region, ...result };
       });
     }
+
+    if (url.pathname === "/api/youtube/discovery") return handleRawDiscovery(request, env, ctx);
 
     if (url.pathname === "/api/youtube/opportunities") {
       if (request.method !== "GET") return jsonResponse({error:"Method not allowed",code:"method_not_allowed"},405,{Allow:"GET","Cache-Control":"no-store"});
