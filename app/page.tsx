@@ -108,11 +108,13 @@ type SignalFeedResponse = {
 type SignalValidationResponse = {
   region: TrendRegion;
   horizonHours: number;
-  observedSignals: number;
-  top10Hits: number;
-  top10Rate: number;
-  risingHits: number;
-  risingRate: number;
+  status?: "ready" | "gathering";
+  asOf?: string | null;
+  observedSignals: number | null;
+  top10Hits: number | null;
+  top10Rate: number | null;
+  risingHits: number | null;
+  risingRate: number | null;
   averageLeadHours: number | null;
 };
 
@@ -413,14 +415,15 @@ function EarlySignalsView({ videos, region, regionLabel, scopeCount, onSelect }:
   onSelect: (video: TrendVideo) => void;
 }) {
   const [format, setFormat] = useState<"ALL" | "SHORTS" | "LONG_FORM">("ALL");
-  const [validation, setValidation] = useState<SignalValidationResponse | null>(null);
+  const [validationResult, setValidation] = useState<SignalValidationResponse | null>(null);
+  const validation = validationResult?.region === region ? validationResult : null;
   useEffect(() => {
     const controller = new AbortController();
     void requestAnalytics<SignalValidationResponse>(
       `/api/youtube/signal-validation?${new URLSearchParams({ region })}`,
       controller.signal,
-    ).then(setValidation).catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+    ).then((result) => { if (!controller.signal.aborted) setValidation(result); }).catch((error) => {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
       setValidation(null);
     });
     return () => controller.abort();
@@ -442,8 +445,9 @@ function EarlySignalsView({ videos, region, regionLabel, scopeCount, onSelect }:
       <div className="early-summary"><b>{confirmed}</b><span>활성 신호</span><small>{videos.length}개 영상 · {scopeCount || 1}개 범위 분석</small></div>
     </div>
     <section className="early-method"><div><strong>범위 통합</strong><span>전체+카테고리 중복 제거</span></div><i>→</i><div><strong>포맷 분리</strong><span>Shorts 후보와 롱폼</span></div><i>→</i><div><strong>채널 기준 보정</strong><span>최근 영상 대비 속도</span></div><i>→</i><div><strong>신뢰도 판정</strong><span>표본·관측·가속 근거</span></div></section>
+    {validation?.asOf && <p className="validation-asof">사후 검증 기준 {formatCapturedDateTime(validation.asOf)} KST · 약 12시간마다 갱신</p>}
     <section className="validation-strip" aria-label="12시간 신호 사후 검증">
-      <div><span>검증 가능한 신호</span><b>{validation?.observedSignals ?? 0}</b></div>
+      <div><span>검증 가능한 신호</span><b>{validation?.observedSignals ?? "축적 중"}</b></div>
       <div><span>12시간 내 Top 10</span><b>{validation?.observedSignals ? `${validation.top10Rate}%` : "축적 중"}</b></div>
       <div><span>3계단 이상 상승</span><b>{validation?.observedSignals ? `${validation.risingRate}%` : "축적 중"}</b></div>
       <div><span>평균 도달 시간</span><b>{validation?.averageLeadHours === null || validation?.averageLeadHours === undefined ? "—" : `${validation.averageLeadHours}시간`}</b></div>

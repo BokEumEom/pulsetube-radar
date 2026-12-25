@@ -3,6 +3,7 @@ import {
   type BreakoutStatus,
   type TrendVideoFormat,
 } from "./trend-metrics";
+import { EXACT_FEED_META_SQL, EXACT_FEED_RANK_SQL, PACKED_FEED_META_SQL, PACKED_FEED_RANK_SQL, packedFeedBounds } from "./packed-feed-sql";
 import { PACKED_LAST_SUCCESS_SQL } from "./packed-retention";
 import { readPackedSignalFeed } from "./packed-signal-feed";
 import { readPackedBaseline } from "./packed-baseline";
@@ -272,10 +273,11 @@ export async function readLatestSignals(
 ) {
   const minimumCapturedAt = Math.floor(Date.now() / 1000) - maxAgeSeconds;
   if(packed&&exactBucket===undefined)return readPackedSignalFeed(db,region,minimumCapturedAt);
+  const packedExact = packed && exactBucket!==undefined;
+  const bounds = packedExact ? packedFeedBounds(exactBucket!) : [];
   const meta = await db
     .prepare(exactBucket!==undefined
-      ? `SELECT captured_bucket,MAX(captured_at) captured_at,COUNT(DISTINCT scope) scope_count
-         FROM youtube_snapshots WHERE region=? AND captured_bucket=? GROUP BY captured_bucket`
+      ? (packedExact ? PACKED_FEED_META_SQL : EXACT_FEED_META_SQL)
       : `SELECT captured_bucket, MAX(captured_at) AS captured_at,
               COUNT(DISTINCT scope) AS scope_count
        FROM youtube_snapshots
@@ -284,41 +286,15 @@ export async function readLatestSignals(
        ORDER BY CASE WHEN COUNT(DISTINCT scope) = 9 THEN 0 ELSE 1 END, captured_bucket DESC
        LIMIT 1`,
     )
-    .bind(region, exactBucket!==undefined?exactBucket:minimumCapturedAt)
+    .bind(region, exactBucket!==undefined?exactBucket:minimumCapturedAt, ...bounds)
     .first<{ captured_bucket: number; captured_at: number; scope_count: number }>();
   if (!meta) return null;
 
   const result = await db
     .prepare(
-      `WITH deduped AS (
-         SELECT r.video_id, r.rank, r.previous_rank, r.delta, r.is_new,
-                r.views, r.likes, r.views_per_hour, r.view_acceleration,
-                r.sample_count, r.velocity_percentile,
-                r.acceleration_percentile, r.momentum_score,
-                r.breakout_status, r.duration_seconds, r.video_format,
-                r.format_population_size, r.title, r.channel, r.category_id,
-                r.category_name, r.thumbnail, r.description, r.tags_json,
-                r.published_at,
-                ROW_NUMBER() OVER (
-                  PARTITION BY r.video_id
-                  ORDER BY CASE WHEN s.scope = 'all' THEN 0 ELSE 1 END,
-                           r.momentum_score DESC,
-                           r.rank ASC
-                ) AS video_priority
-         FROM youtube_snapshots s
-         JOIN youtube_rankings r ON r.snapshot_id = s.id
-         WHERE s.region = ? AND s.captured_bucket = ?
-       )
-       SELECT video_id, rank, previous_rank, delta, is_new, views, likes,
-              views_per_hour, view_acceleration, sample_count,
-              velocity_percentile, acceleration_percentile, momentum_score,
-              breakout_status, duration_seconds, video_format,
-              format_population_size, title, channel, category_id,
-              category_name, thumbnail, description, tags_json, published_at
-       FROM deduped
-       WHERE video_priority = 1`,
+      packedExact ? PACKED_FEED_RANK_SQL : EXACT_FEED_RANK_SQL,
     )
-    .bind(region, meta.captured_bucket)
+    .bind(region, meta.captured_bucket, ...bounds)
     .all<RankingRow>();
   if (!result.results.length) return null;
 
@@ -893,8 +869,9 @@ export async function readSignalValidation(
   region: TrendRegion,
   horizonHours = 12,
   packed = false,
+  asOf = Math.floor(Date.now() / 1000),
 ) {
-  const now = Math.floor(Date.now() / 1000);
+  const now = asOf;
   const horizonSeconds = horizonHours * 3600;
   const windowFrom = now - 7 * 24 * 3600;
   const matureBefore = now - horizonSeconds;
