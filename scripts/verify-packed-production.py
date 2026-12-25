@@ -5,7 +5,7 @@ import datetime,json,os,time,urllib.request,urllib.error,urllib.parse
 ACCOUNT="28f5e0605e780c9c3db74e0611fff959"
 BASE=f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 NAME="pulsetube-radar"
-COMMIT="56d0670df0fb650275e394de4e1ee1b85da4081a"
+COMMIT="f033f84d16011b30e3906156ee55c08807f00a0d"
 SLOT=int(datetime.datetime.fromisoformat("2026-12-25T00:00:00+00:00").timestamp())
 BUCKET=SLOT//900
 def api(method,path,body=None):
@@ -27,17 +27,43 @@ def active():
  if len(deploy)!=1 or deploy[0].get("percentage")!=100:raise RuntimeError("Unexpected production version split")
  v=api("GET",f"/workers/scripts/{NAME}/versions/"+deploy[0]["version_id"])
  return v,(v.get("resources") or {}).get("bindings") or []
-
+rows=api("GET","/d1/database?per_page=100")
+def exact(name):
+ found=[x for x in rows if x.get("name")==name]
+ if len(found)!=1:raise RuntimeError("Expected separate DBs not found uniquely")
+ return found[0]["uuid"]
+source=exact("pulsetube-radar-history")
+target=exact("pulsetube-radar-history-packed-recovery-20261224")
+if source==target:raise RuntimeError("Target not distinct")
 workers=api("GET","/workers/scripts")
 w=[x for x in workers if x.get("id")==NAME]
 if len(w)!=1:raise RuntimeError("Expected Worker not found")
+tag=w[0]["tag"]
+got=False
 for _ in range(30):
- builds=api("GET",f"/builds/workers/{w[0]['tag']}/builds?per_page=50")
- matches=[b for b in builds if (b.get("build_trigger_metadata") or {}).get("commit_hash")=="7f86b537864f67f82fb15cd2230c96bf7800c757" and (b.get("build_trigger_metadata") or {}).get("branch")=="feat/radar-discovery-raw-live"]
+ builds=api("GET",f"/builds/workers/{tag}/builds?per_page=50")
+ matches=[x for x in builds if (x.get("build_trigger_metadata") or {}).get("commit_hash")==COMMIT and (x.get("build_trigger_metadata") or {}).get("branch")=="main"]
  if matches:
-  b=matches[0];outcome=b.get("build_outcome")
-  print("DISCOVERY_PREVIEW_BUILD",json.dumps({"status":b.get("status"),"outcome":outcome}),flush=True)
-  if outcome=="success":break
-  if outcome:raise RuntimeError("Preview build failed")
+  b=matches[0]; outcome=b.get("build_outcome")
+  print("PRODUCTION_BUILD",json.dumps({"status":b.get("status"),"outcome":outcome}),flush=True)
+  if outcome and outcome!="success":raise RuntimeError("Exact approved production build failed")
+  if outcome=="success":
+   version,bindings=active()
+   d=[x for x in bindings if x.get("name")=="DB" and x.get("type")=="d1"]
+   layout=next((x.get("text") for x in bindings if x.get("name")=="RADAR_STORAGE_LAYOUT"),None)
+   if len(d)==1 and target in (d[0].get("database_id"),d[0].get("id")) and layout=="packed-v1" and version.get("id")!="782573fe-1697-4d55-b5fd-2c7e8ad60ce9":
+    got=True;break
  time.sleep(10)
-else:raise RuntimeError("Preview build pending")
+if not got:raise RuntimeError("Deployment did not activate the exact packed DB/layout")
+yt=any(x.get("name")=="YT_API_KEY" and x.get("type")=="secret_text" for x in bindings)
+policy=next((x.get("text") for x in bindings if x.get("name")=="RADAR_OPPORTUNITY_ANALYTICS_APPROVED"),None)
+if not yt or policy=="1":raise RuntimeError("YouTube secret or derived-metrics approval gate unexpected")
+config=api("GET","/builds/workers/"+tag)
+prod=config.get("production_settings") or {}
+env=prod.get("environment_variables") or {}
+if (config.get("git_repository") or {}).get("branch")!="main" or (env.get("D1_DATABASE_ID") or {}).get("value")!=source or (env.get("RADAR_PACKED_D1_DATABASE_ID") or {}).get("value")!=target:
+ raise RuntimeError("Production build config not aligned with the reviewed target/rollback baseline")
+details=api("GET","/d1/database/"+target)
+print("ACTIVE_PACKED_PRODUCTION",json.dumps({"worker_version":version.get("id"),"original_db_preserved":True,"packed_binding":True,"layout":"packed-v1","youtube_secret_present":yt,"opportunity_gate_disabled":policy!="1","target_size_bytes":details.get("file_size")}),flush=True)
+
+print("RAW_DISCOVERY_DEPLOYMENT_VERIFIED",json.dumps({"exact_build_commit":COMMIT,"new_active_packed_version":True}),flush=True)
