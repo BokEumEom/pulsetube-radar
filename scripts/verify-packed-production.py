@@ -5,8 +5,8 @@ import datetime,json,os,time,urllib.request,urllib.error,urllib.parse
 ACCOUNT="28f5e0605e780c9c3db74e0611fff959"
 BASE=f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
 NAME="pulsetube-radar"
-COMMIT="ece2a892af1a8b3e0a74f468cb8d5f359b0303cb"
-SLOT=int(datetime.datetime.fromisoformat("2026-12-25T04:00:00+00:00").timestamp())
+COMMIT="56d0670df0fb650275e394de4e1ee1b85da4081a"
+SLOT=int(datetime.datetime.fromisoformat("2026-12-25T00:00:00+00:00").timestamp())
 BUCKET=SLOT//900
 def api(method,path,body=None):
  token=os.environ["CLOUDFLARE_D1_RECOVERY_TOKEN"]
@@ -17,121 +17,154 @@ def api(method,path,body=None):
  except urllib.error.HTTPError as e:raise RuntimeError(f"Cloudflare HTTP {e.code} for {path.split('/')[1]}") from None
  if not result.get("success"):raise RuntimeError("Cloudflare request unsuccessful")
  return result["result"]
-def query(db,sql,params=()):
- if not sql.lstrip().upper().startswith(("SELECT","WITH","EXPLAIN")):raise RuntimeError("Read-only verifier rejects SQL")
- res=api("POST",f"/d1/database/{db}/query",{"sql":sql,"params":list(params)})
- if len(res)!=1 or not res[0].get("success"):raise RuntimeError("Target verification query failed")
- return res[0]["results"]
-def active():
- deploy=api("GET",f"/workers/scripts/{NAME}/deployments")["deployments"][0]["versions"]
- if len(deploy)!=1 or deploy[0].get("percentage")!=100:raise RuntimeError("Unexpected production version split")
- v=api("GET",f"/workers/scripts/{NAME}/versions/"+deploy[0]["version_id"])
- return v,(v.get("resources") or {}).get("bindings") or []
-rows=api("GET","/d1/database?per_page=100")
-def exact(name):
- found=[x for x in rows if x.get("name")==name]
- if len(found)!=1:raise RuntimeError("Expected separate DBs not found uniquely")
- return found[0]["uuid"]
-source=exact("pulsetube-radar-history")
-target=exact("pulsetube-radar-history-packed-recovery-20261224")
-if source==target:raise RuntimeError("Target not distinct")
-workers=api("GET","/workers/scripts")
-w=[x for x in workers if x.get("id")==NAME]
-if len(w)!=1:raise RuntimeError("Expected Worker not found")
-tag=w[0]["tag"]
-got=False
-for _ in range(30):
- builds=api("GET",f"/builds/workers/{tag}/builds?per_page=50")
- matches=[x for x in builds if (x.get("build_trigger_metadata") or {}).get("commit_hash")==COMMIT and (x.get("build_trigger_metadata") or {}).get("branch")=="main"]
- if matches:
-  b=matches[0]; outcome=b.get("build_outcome")
-  print("PRODUCTION_BUILD",json.dumps({"status":b.get("status"),"outcome":outcome}),flush=True)
-  if outcome and outcome!="success":raise RuntimeError("Exact approved production build failed")
-  if outcome=="success":
-   version,bindings=active()
-   d=[x for x in bindings if x.get("name")=="DB" and x.get("type")=="d1"]
-   layout=next((x.get("text") for x in bindings if x.get("name")=="RADAR_STORAGE_LAYOUT"),None)
-   if len(d)==1 and target in (d[0].get("database_id"),d[0].get("id")) and layout=="packed-v1":
-    got=True;break
- time.sleep(10)
-if not got:raise RuntimeError("Deployment did not activate the exact packed DB/layout")
-yt=any(x.get("name")=="YT_API_KEY" and x.get("type")=="secret_text" for x in bindings)
-policy=next((x.get("text") for x in bindings if x.get("name")=="RADAR_OPPORTUNITY_ANALYTICS_APPROVED"),None)
-if not yt or policy=="1":raise RuntimeError("YouTube secret or derived-metrics approval gate unexpected")
-config=api("GET","/builds/workers/"+tag)
-prod=config.get("production_settings") or {}
-env=prod.get("environment_variables") or {}
-if (config.get("git_repository") or {}).get("branch")!="main" or (env.get("D1_DATABASE_ID") or {}).get("value")!=source or (env.get("RADAR_PACKED_D1_DATABASE_ID") or {}).get("value")!=target:
- raise RuntimeError("Production build config not aligned with the reviewed target/rollback baseline")
-details=api("GET","/d1/database/"+target)
-print("ACTIVE_PACKED_PRODUCTION",json.dumps({"worker_version":version.get("id"),"original_db_preserved":True,"packed_binding":True,"layout":"packed-v1","youtube_secret_present":yt,"opportunity_gate_disabled":policy!="1","target_size_bytes":details.get("file_size")}),flush=True)
-print("STAGING_CAPACITY",json.dumps({"count":len(rows),"stage_name_exists":any(x.get("name")=="pulsetube-radar-retention-stage-20261225" for x in rows),"reported_sizes_available":all(isinstance(x.get("file_size"),(int,float)) for x in rows),"reported_total_size":sum(x.get("file_size") or 0 for x in rows)}),flush=True)
-# D1 Insights uses billing-level totals, including imports/exports; query
-# account aggregate without logging unrelated database names or identifiers.
-try:
- now=datetime.datetime.now(datetime.timezone.utc)
- midnight=now.replace(hour=0,minute=0,second=0,microsecond=0)
- def iso(v):return v.isoformat(timespec="seconds").replace("+00:00","Z")
- def usage(since,until):
-  q=urllib.parse.urlencode({"since":iso(since),"until":iso(until),"limit":1000})
-  return api("GET","/d1/insights/databases?"+q)
- daily=usage(midnight,now)
- def sums(records):
-  return {"rows_read":sum(x.get("rows_read") or 0 for x in records),
-   "rows_written":sum(x.get("rows_written") or 0 for x in records),
-   "queries":sum(x.get("queries") or 0 for x in records)}
- print("D1_DAILY_USAGE",json.dumps({"window_start":iso(midnight),"window_end":iso(now),
-  "account":sums(daily),"packed":sums([x for x in daily if x.get("database_id")==target]),
-  "legacy":sums([x for x in daily if x.get("database_id")==source])}),flush=True)
- if now.timestamp()>=SLOT+300:
-  window=usage(datetime.datetime.fromtimestamp(SLOT-30,datetime.timezone.utc),now)
-  print("D1_POST_COLLECTION_USAGE",json.dumps({"window_start":iso(datetime.datetime.fromtimestamp(SLOT-30,datetime.timezone.utc)),
-   "window_end":iso(now),"packed":sums([x for x in window if x.get("database_id")==target])}),flush=True)
-except Exception as e:
- print("D1_USAGE_UNAVAILABLE",json.dumps({"reason":str(e) if isinstance(e,RuntimeError) else type(e).__name__}),flush=True)
-if time.time()<SLOT:
- print("POST_CUTOVER_COLLECTION",json.dumps({"state":"awaiting_23KST_cron"}),flush=True)
-else:
- runs=query(target,"""SELECT status,started_at,completed_at,scopes_total,scopes_succeeded,videos_collected,quota_units,
- CASE WHEN error_summary IS NULL THEN 'none'
- WHEN lower(error_summary) LIKE '%quota%' OR lower(error_summary) LIKE '%limit%' THEN 'quota_or_limit'
- WHEN lower(error_summary) LIKE '%database%' OR lower(error_summary) LIKE '%d1%' THEN 'storage_error'
- WHEN lower(error_summary) LIKE '%youtube%' THEN 'youtube_error' ELSE 'other' END error_category
- FROM youtube_collector_runs WHERE started_at>=? ORDER BY started_at DESC LIMIT 3""",(SLOT-60,))
- scopes=query(target,"SELECT region,COUNT(DISTINCT scope) scopes,SUM(item_count) videos,MAX(captured_at) captured_at FROM youtube_snapshots WHERE captured_bucket=? GROUP BY region",(BUCKET,))
- feeds=query(target,"""SELECT f.region,f.captured_at,f.scope_count,f.analysis_count,f.chunk_count,
- COUNT(c.seq) chunks_found,COALESCE(SUM(json_array_length(c.payload_json)),0) videos_found
- FROM youtube_packed_signal_feeds f LEFT JOIN youtube_packed_signal_feed_chunks c
- ON c.region=f.region AND c.captured_bucket=f.captured_bucket
- WHERE f.captured_bucket=? GROUP BY f.region,f.captured_at,f.scope_count,f.analysis_count,f.chunk_count""",(BUCKET,))
- print("POST_CUTOVER_COLLECTION",json.dumps({"runs":runs,"scopes":scopes,"signal_feeds":feeds}),flush=True)
- verified=bool(runs and any(x["status"]=="success" and x["scopes_succeeded"]==27 for x in runs)
- and len(scopes)==3 and all(x["scopes"]==9 for x in scopes)
- and len(feeds)==3 and all(x["scope_count"]==9 and x["chunks_found"]==x["chunk_count"] and x["videos_found"]==x["analysis_count"] and x["analysis_count"]>0 for x in feeds))
- print("FIRST_COLLECTION_VERIFIED",json.dumps({"verified":verified,"expected_bucket":BUCKET}),flush=True)
 
-# Billing investigations do not query D1 itself. Retrieve only target DB's sampled
-# statement profiles, no user values or raw SQL logs.
-params=urllib.parse.urlencode({"database_id":target,"since":"2026-12-25T03:59:30Z","until":"2026-12-25T04:05:00Z","order_by":"rows_read","limit":100})
-profile=api("GET","/d1/insights/queries?"+params)
-def label(q):
- q=" ".join((q or "").upper().split())
- if q.startswith("DELETE FROM YOUTUBE_SNAPSHOTS") and "OLDER" in q:return "prune_intrahour"
- if q.startswith("DELETE FROM YOUTUBE_SNAPSHOTS"):return "prune_30d"
- if q.startswith("DELETE FROM YOUTUBE_VIDEO_METADATA"):return "prune_metadata"
- if q.startswith("INSERT INTO YOUTUBE_VIDEO_METADATA"):return "upsert_metadata"
- if q.startswith("INSERT INTO YOUTUBE_SNAPSHOTS"):return "upsert_snapshot"
- if q.startswith("INSERT INTO YOUTUBE_SNAPSHOT_PAYLOADS"):return "write_payload"
- if "WITH LATEST AS" in q and "ROW_NUMBER() OVER (PARTITION BY R.VIDEO_ID" in q:return "baseline_incremental"
- if "ROW_NUMBER() OVER" in q and "YOUTUBE_RANKINGS" in q:return "ranking_dedup"
- if q.startswith("SELECT VIDEO_ID, RANK, VIEWS, VIEWS_PER_HOUR, SAMPLE_COUNT"):return "previous_rankings"
- if q.startswith("SELECT ID, CAPTURED_AT") and "YOUTUBE_SNAPSHOTS" in q:return "previous_snapshot"
- if "YOUTUBE_PACKED_CHANNEL_BASELINES" in q:return "baseline_state_"+q.split()[0].lower()
- if "YOUTUBE_PACKED_SIGNAL_FEED" in q:return "signal_feed_"+q.split()[0].lower()
- if "YOUTUBE_COLLECTOR_RUNS" in q:return "collector_runs_"+q.split()[0].lower()
- if "YOUTUBE_SNAPSHOTS" in q and "COUNT(" in q:return "snapshot_count"
- return "other_"+(q.split()[0].lower() if q.split() else "unknown")
-rows=[]
-for r in profile:
- rows.append({"label":label(r.get("query")),"estimated_reads":r.get("rows_read",0),"estimated_writes":r.get("rows_written",0),"executions":r.get("executions",0),"duration_ms":r.get("total_duration_ms",0)})
-print("TARGET_STATEMENT_PROFILE",json.dumps({"window":"2026-12-25T03:59:30Z–04:05:00Z","count":len(rows),"by_reads":sorted(rows,key=lambda r:r["estimated_reads"] or 0,reverse=True)[:15],"by_writes":sorted(rows,key=lambda r:r["estimated_writes"] or 0,reverse=True)[:15]}),flush=True)
+import sqlite3, re
+STAGE_NAME="pulsetube-radar-retention-stage-20261225"
+MAX_WRITE=20000
+now_fixture=1800000000
+H=3600;D=86400
+SCHEMA="-- NEW EMPTY DATABASE ONLY. Never run against the existing production database.\nCREATE TABLE youtube_snapshots (\n id TEXT PRIMARY KEY NOT NULL, region TEXT NOT NULL, scope TEXT NOT NULL, category_id TEXT,\n captured_at INTEGER NOT NULL, captured_bucket INTEGER NOT NULL, item_count INTEGER NOT NULL\n);\nCREATE UNIQUE INDEX youtube_snapshots_region_scope_bucket_uq ON youtube_snapshots(region,scope,captured_bucket);\nCREATE INDEX youtube_snapshots_region_captured_idx ON youtube_snapshots(region,captured_at);\nCREATE INDEX youtube_snapshots_scope_captured_idx ON youtube_snapshots(scope,captured_at);\nCREATE TABLE youtube_collector_runs (\n id TEXT PRIMARY KEY NOT NULL, trigger TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL,\n completed_at INTEGER, scopes_total INTEGER NOT NULL, scopes_succeeded INTEGER DEFAULT 0 NOT NULL,\n videos_collected INTEGER DEFAULT 0 NOT NULL, quota_units INTEGER DEFAULT 0 NOT NULL, error_summary TEXT\n);\nCREATE INDEX youtube_collector_runs_started_idx ON youtube_collector_runs(started_at);\nCREATE INDEX youtube_collector_runs_status_started_idx ON youtube_collector_runs(status,started_at);\nCREATE TABLE youtube_video_metadata (id TEXT PRIMARY KEY NOT NULL, metadata_json TEXT NOT NULL CHECK(json_valid(metadata_json)), seen_day INTEGER NOT NULL);\nCREATE INDEX youtube_video_metadata_seen_day_idx ON youtube_video_metadata(seen_day);\nCREATE TABLE youtube_snapshot_payloads (\n snapshot_id TEXT PRIMARY KEY NOT NULL REFERENCES youtube_snapshots(id) ON DELETE CASCADE,\n rows_json TEXT NOT NULL CHECK(json_valid(rows_json))\n);\n-- The read interface mirrors legacy ranking columns. The planner/rows-read\n-- budget must be tested on the migrated database before enabling production.\nCREATE VIEW youtube_rankings AS SELECT\n p.snapshot_id,\n json_extract(m.metadata_json,'$[0]') AS video_id,\n json_extract(j.value,'$[1]') AS rank,\n json_extract(j.value,'$[2]') AS previous_rank,\n json_extract(j.value,'$[3]') AS delta,\n json_extract(j.value,'$[4]') AS is_new,\n json_extract(j.value,'$[5]') AS views,\n json_extract(j.value,'$[6]') AS likes,\n json_extract(j.value,'$[7]') AS views_per_hour,\n json_extract(j.value,'$[8]') AS previous_views_per_hour,\n json_extract(j.value,'$[9]') AS view_acceleration,\n json_extract(j.value,'$[10]') AS sample_count,\n json_extract(j.value,'$[11]') AS velocity_percentile,\n json_extract(j.value,'$[12]') AS acceleration_percentile,\n json_extract(j.value,'$[13]') AS momentum_score,\n json_extract(j.value,'$[14]') AS breakout_status,\n json_extract(j.value,'$[15]') AS duration_seconds,\n json_extract(j.value,'$[16]') AS video_format,\n json_extract(j.value,'$[17]') AS format_population_size,\n json_extract(m.metadata_json,'$[1]') AS title,\n json_extract(m.metadata_json,'$[2]') AS channel,\n json_extract(m.metadata_json,'$[3]') AS category_id,\n json_extract(m.metadata_json,'$[4]') AS category_name,\n json_extract(m.metadata_json,'$[5]') AS thumbnail,\n json_extract(m.metadata_json,'$[6]') AS description,\n json_extract(m.metadata_json,'$[7]') AS tags_json,\n json_extract(m.metadata_json,'$[8]') AS published_at\nFROM youtube_snapshot_payloads p JOIN json_each(p.rows_json) j\nJOIN youtube_video_metadata m ON m.id=json_extract(j.value,'$[0]');\n-- Apply to the recovered packed database only. Legacy DB remains unchanged.\nCREATE TABLE IF NOT EXISTS youtube_packed_channel_baselines (\n region TEXT NOT NULL,\n captured_bucket INTEGER NOT NULL,\n captured_at INTEGER NOT NULL,\n state_json TEXT NOT NULL CHECK(json_valid(state_json)),\n channels_json TEXT NOT NULL CHECK(json_valid(channels_json)),\n PRIMARY KEY(region,captured_bucket)\n) WITHOUT ROWID;\n-- Apply to the verified packed recovery DB only.\nCREATE INDEX IF NOT EXISTS youtube_video_metadata_video_id_idx\nON youtube_video_metadata(json_extract(metadata_json,'$[0]'));\n-- Materialized public signal response, only on packed D1.\nCREATE TABLE IF NOT EXISTS youtube_packed_signal_feeds (\n region TEXT NOT NULL, captured_bucket INTEGER NOT NULL, captured_at INTEGER NOT NULL,\n scope_count INTEGER NOT NULL, analysis_count INTEGER NOT NULL, chunk_count INTEGER NOT NULL,\n PRIMARY KEY(region,captured_bucket)\n) WITHOUT ROWID;\nCREATE TABLE IF NOT EXISTS youtube_packed_signal_feed_chunks (\n region TEXT NOT NULL, captured_bucket INTEGER NOT NULL, seq INTEGER NOT NULL,\n payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),\n PRIMARY KEY(region,captured_bucket,seq),\n FOREIGN KEY(region,captured_bucket) REFERENCES youtube_packed_signal_feeds(region,captured_bucket) ON DELETE CASCADE\n) WITHOUT ROWID;\n"
+MIGRATION="-- Additive migration for the verified packed DB only; never apply to legacy.\n-- Apply while collection is paused/idle; verify schema and plans before enabling\n-- RADAR_PACKED_RETENTION_V2. Existing snapshots and payloads are not modified.\nCREATE INDEX IF NOT EXISTS youtube_snapshots_captured_id_idx\n ON youtube_snapshots(captured_at,id);\nCREATE INDEX IF NOT EXISTS youtube_collector_runs_success_completed_idx\n ON youtube_collector_runs(completed_at DESC)\n WHERE status='success' AND completed_at IS NOT NULL;\nCREATE TABLE IF NOT EXISTS youtube_packed_retention_cursor (\n id INTEGER PRIMARY KEY CHECK(id=1),\n next_hour INTEGER NOT NULL CHECK(next_hour % 3600=0)\n);\nINSERT OR IGNORE INTO youtube_packed_retention_cursor(id,next_hour)\n SELECT 1,COALESCE(CAST(MIN(captured_at)/3600 AS INTEGER)*3600,CAST(strftime('%s','now')/3600 AS INTEGER)*3600-86400) FROM youtube_snapshots;\n-- Late or retried historical capture can create a duplicate behind the cursor.\n-- Rewind atomically with that snapshot write, rather than letting it be skipped.\nCREATE TRIGGER IF NOT EXISTS youtube_packed_retention_rewind_insert\n AFTER INSERT ON youtube_snapshots\n BEGIN\n UPDATE youtube_packed_retention_cursor\n SET next_hour=CAST(NEW.captured_at/3600 AS INTEGER)*3600\n WHERE id=1 AND next_hour>CAST(NEW.captured_at/3600 AS INTEGER)*3600;\n END;\nCREATE TRIGGER IF NOT EXISTS youtube_packed_retention_rewind_update\n AFTER UPDATE OF captured_at ON youtube_snapshots\n BEGIN\n UPDATE youtube_packed_retention_cursor\n SET next_hour=CAST(MIN(OLD.captured_at,NEW.captured_at)/3600 AS INTEGER)*3600\n WHERE id=1 AND next_hour>CAST(MIN(OLD.captured_at,NEW.captured_at)/3600 AS INTEGER)*3600;\n END;\n"
+EXPIRY="SELECT id FROM youtube_snapshots INDEXED BY youtube_snapshots_captured_id_idx WHERE captured_at < ? ORDER BY captured_at,id LIMIT ?"
+DUP="SELECT older.id FROM youtube_snapshots older INDEXED BY youtube_snapshots_captured_id_idx\n WHERE older.captured_at>=? AND older.captured_at<? AND EXISTS (\n  SELECT 1 FROM youtube_snapshots newer\n  WHERE newer.region=older.region AND newer.scope=older.scope\n    AND newer.captured_at>older.captured_at\n    AND newer.captured_at<(CAST(older.captured_at/3600 AS INTEGER)+1)*3600\n ) ORDER BY older.captured_at,older.id LIMIT ?"
+STATUS="SELECT completed_at FROM youtube_collector_runs INDEXED BY youtube_collector_runs_success_completed_idx\n WHERE status='success' AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 1"
+def split_sql(s):
+ acc=""
+ for line in s.splitlines():
+  if not line.lstrip().startswith("--"):
+   acc+=line+"\n"
+   if sqlite3.complete_statement(acc):
+    yield acc.strip()
+    acc=""
+ if acc.strip(): raise RuntimeError("Incomplete checked-in SQL")
+def usage():
+ utc=datetime.datetime.now(datetime.timezone.utc)
+ qs=urllib.parse.urlencode({"since":utc.replace(hour=0,minute=0,second=0,microsecond=0).isoformat(timespec="seconds"),"until":utc.isoformat(timespec="seconds"),"limit":1000})
+ data=api("GET","/d1/insights/databases?"+qs)
+ return sum(r.get("rows_read") or 0 for r in data),sum(r.get("rows_written") or 0 for r in data)
+before=api("GET","/d1/database?per_page=100")
+assert len(before)==2 and all(isinstance(d.get("file_size"),int) for d in before)
+assert sum(d["file_size"] for d in before)<1000000000
+prod_ids={r["uuid"] for r in before}
+assert {r["name"] for r in before}=={"pulsetube-radar-history","pulsetube-radar-history-packed-recovery-20261224"}
+assert all(r.get("name")!=STAGE_NAME for r in before)
+reads,writes=usage()
+assert reads<1000000 and writes<15000, "Leave substantial free quota for production"
+print("STAGE_PREFLIGHT",json.dumps({"account_reads":reads,"account_writes":writes,"existing_databases":len(before),"max_stage_writes":MAX_WRITE}),flush=True)
+stage=api("POST","/d1/database",{"name":STAGE_NAME})
+sid=stage.get("uuid")
+assert stage.get("name")==STAGE_NAME and sid and sid not in prod_ids
+current=api("GET","/d1/database/"+sid)
+assert current.get("name")==STAGE_NAME and current.get("uuid")==sid
+print("ISOLATED_STAGE_CREATED",json.dumps({"name":STAGE_NAME,"verified_distinct":True}),flush=True)
+total_write=0;total_read=0
+def summarize(r):
+ m=r.get("meta") or {}
+ assert r.get("success") is True and isinstance(m.get("rows_read"),int) and isinstance(m.get("rows_written"),int)
+ return {"read":m["rows_read"],"write":m["rows_written"],"returned":len(r.get("results") or []),"size":m.get("size_after")}
+def call(q,p=(),batch=None,max_write=0):
+ global total_write,total_read
+ assert sid not in prod_ids and total_write+max_write<=MAX_WRITE
+ body={"sql":q,"params":list(p)} if batch is None else {"batch":[{"sql":s,"params":list(b)} for s,b in batch]}
+ res=api("POST","/d1/database/"+sid+"/query",body)
+ assert len(res)==(1 if batch is None else len(batch))
+ ms=[summarize(r) for r in res]
+ total_write+=sum(m["write"] for m in ms);total_read+=sum(m["read"] for m in ms)
+ if total_write>MAX_WRITE:raise RuntimeError("Stage write budget reached")
+ return res,ms
+def one(q,p=(),w=0):
+ rows,ms=call(q,p,max_write=w)
+ return rows[0].get("results") or [],ms[0]
+def scalar(q,p=()):
+ r,_=one(q,p);return next(iter(r[0].values()))
+for stmt in split_sql(SCHEMA):one(stmt,w=10)
+# 27 scope keys, 48 hours and three detailed hours; 1,539 snapshots total.
+# These synthetic fixtures never touch production or the internet-facing Worker.
+seed="""WITH RECURSIVE hours(h) AS (SELECT 1 UNION ALL SELECT h+1 FROM hours WHERE h<48),
+ scopes(s) AS (SELECT 0 UNION ALL SELECT s+1 FROM scopes WHERE s<26),
+ offsets(o) AS (VALUES(0),(900),(1800),(2700))
+ INSERT INTO youtube_snapshots
+ SELECT printf('%d:%d:%d',h,s,o),CASE WHEN s<9 THEN 'KR' WHEN s<18 THEN 'US' ELSE 'JP' END,
+ CAST(s%9 AS TEXT),NULL,?-h*3600+o,(?-h*3600+o)/900,25
+ FROM hours CROSS JOIN scopes CROSS JOIN offsets WHERE h IN (1,2,23) OR o=0"""
+_,seed_meta=one(seed,(now_fixture,now_fixture),w=7000)
+assert scalar("SELECT count(*) FROM youtube_snapshots")==1539
+# 25 synthetic videos per 27 scopes. Real-shaped JSON, stable content hashes.
+_,metadata_meta=one("""WITH RECURSIVE ids(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM ids WHERE i<674)
+ INSERT INTO youtube_video_metadata SELECT printf('synthetic-%03d',i),
+ json_array(printf('test%08d',i),printf('Synthetic title %03d representative text only',i),printf('Test channel %03d',i%100),'10','Music','https://example.invalid/thumbnail','Synthetic description',json_array('test'),?),?
+ FROM ids""",(now_fixture,now_fixture//D),w=3000)
+_,payload_meta=one("""WITH RECURSIVE ids(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM ids WHERE i<24),
+ payloads AS (SELECT s.id,json_group_array(json_array(printf('synthetic-%03d', (CASE s.region WHEN 'KR' THEN 0 WHEN 'US' THEN 9 ELSE 18 END+CAST(s.scope AS INTEGER))*25+i),i+1,i+1,0,0,10000+i,400+i,300+i,290+i,10,4,80,80,80,'steady',120,'short',25)) payload
+ FROM youtube_snapshots s CROSS JOIN ids GROUP BY s.id)
+ INSERT INTO youtube_snapshot_payloads SELECT id,payload FROM payloads""",w=4000)
+_,runs_meta=one("""WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<120)
+ INSERT INTO youtube_collector_runs SELECT CAST(i AS TEXT),'cron','success',?+i,?+i+1,27,27,675,27,NULL FROM n""",(now_fixture-2*D,now_fixture-2*D),w=600)
+assert scalar("SELECT count(*) FROM youtube_rankings")==1539*25
+print("STAGE_FIXTURE",json.dumps({"snapshot_count":1539,"scope_count":27,"rankings":1539*25,"seed_write":seed_meta["write"],"metadata_write":metadata_meta["write"],"payload_write":payload_meta["write"],"runs_write":runs_meta["write"],"total_write":total_write}),flush=True)
+old_exp="SELECT id FROM youtube_snapshots WHERE captured_at<? ORDER BY captured_at LIMIT ?"
+old_dup="""SELECT older.id FROM youtube_snapshots older WHERE older.captured_at<? AND EXISTS(SELECT 1 FROM youtube_snapshots newer WHERE newer.region=older.region AND newer.scope=older.scope AND newer.captured_at>older.captured_at AND newer.captured_at<(CAST(older.captured_at/3600 AS INTEGER)+1)*3600) ORDER BY older.captured_at LIMIT ?"""
+old_status="SELECT completed_at FROM youtube_collector_runs WHERE status='success' AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 1"
+old=[one(old_exp,(now_fixture-30*D,27)),one(old_dup,(now_fixture-D,27)),one(old_status)]
+capture_seed="""WITH RECURSIVE scopes(s) AS (SELECT 0 UNION ALL SELECT s+1 FROM scopes WHERE s<26)
+ INSERT INTO youtube_snapshots SELECT printf('testcapture:%d:%d',?,s),CASE WHEN s<9 THEN 'KR' WHEN s<18 THEN 'US' ELSE 'JP' END,CAST(s%9 AS TEXT),NULL,?,?/900,25 FROM scopes"""
+def capture(t):
+ _,m=one(capture_seed,(t,t,t),w=250)
+ one("INSERT INTO youtube_snapshot_payloads SELECT id,'[]' FROM youtube_snapshots WHERE captured_at=?",(t,),w=100)
+ return m
+capture_old=capture(now_fixture)
+size_before=api("GET","/d1/database/"+sid).get("file_size")
+mig=[]
+for stmt in split_sql(MIGRATION):
+ r,m=one(stmt,w=2000)
+ mig.append(m)
+new=[one(EXPIRY,(now_fixture-30*D,27)),one(DUP,(now_fixture-D-H,now_fixture-D,108)),one(STATUS)]
+assert [x[0] for x in old]==[x[0] for x in new]
+size_after=api("GET","/d1/database/"+sid).get("file_size")
+capture_new=capture(now_fixture+900)
+meta_rows,_=one("SELECT id,metadata_json,seen_day FROM youtube_video_metadata ORDER BY id LIMIT 25")
+meta_sql="INSERT INTO youtube_video_metadata (id,metadata_json,seen_day) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET seen_day=excluded.seen_day WHERE excluded.seen_day > youtube_video_metadata.seen_day"
+same_meta=call("",batch=[(meta_sql,(r["id"],r["metadata_json"],r["seen_day"])) for r in meta_rows],max_write=100)[1]
+roll_meta=call("",batch=[(meta_sql,(r["id"],r["metadata_json"],r["seen_day"]+1)) for r in meta_rows],max_write=100)[1]
+print("STAGE_WRITE_OVERHEAD",json.dumps({"capture_27_old":capture_old,"capture_27_new":capture_new,"metadata_same_day_25":{"read":sum(x["read"] for x in same_meta),"write":sum(x["write"] for x in same_meta)},"metadata_new_day_25":{"read":sum(x["read"] for x in roll_meta),"write":sum(x["write"] for x in roll_meta)}}),flush=True)
+print("STAGE_COMPARISON",json.dumps({"old":[x[1] for x in old],"new":[x[1] for x in new],"exact_results":True,"migration_write":sum(x["write"] for x in mig),"size_before":size_before,"size_after":size_after,"total_write":total_write}),flush=True)
+# Seed cursor at current boundary representing a completed sweep.
+one("UPDATE youtube_packed_retention_cursor SET next_hour=? WHERE id=1",(now_fixture-D,),w=2)
+# Validate remote transaction failure and FK/cursor atomicity with invalid cursor CHECK.
+oldcursor=scalar("SELECT next_hour FROM youtube_packed_retention_cursor")
+failed=False
+try:
+ call("",batch=[("UPDATE youtube_packed_retention_cursor SET next_hour=? WHERE id=1",(oldcursor+H,)),("UPDATE youtube_packed_retention_cursor SET next_hour=? WHERE id=1",(oldcursor+1,))],max_write=5)
+except RuntimeError:
+ failed=True
+assert failed and scalar("SELECT next_hour FROM youtube_packed_retention_cursor")==oldcursor
+print("STAGE_ATOMIC_ROLLBACK",json.dumps({"verified":True}),flush=True)
+def prune(n):
+ cur=scalar("SELECT next_hour FROM youtube_packed_retention_cursor WHERE id=1")
+ cutoff=n-30*D
+ end=((n-D)//H)*H
+ start=min(end,max(cur,(cutoff//H)*H))
+ until=min(end,start+24*H)
+ statements=[("DELETE FROM youtube_snapshots WHERE id IN ("+EXPIRY+")",(cutoff,27)),("DELETE FROM youtube_collector_runs WHERE id IN (SELECT id FROM youtube_collector_runs WHERE started_at < ? ORDER BY started_at ASC LIMIT ?)",(cutoff,12)),("DELETE FROM youtube_video_metadata WHERE id IN (SELECT id FROM youtube_video_metadata WHERE seen_day < (SELECT CAST(MIN(captured_at)/86400 AS INTEGER)-1 FROM youtube_snapshots) ORDER BY seen_day LIMIT 100)",())]
+ if start<until:
+  statements.append(("DELETE FROM youtube_snapshots WHERE id IN ("+DUP+") AND EXISTS(SELECT 1 FROM youtube_packed_retention_cursor WHERE id=1 AND next_hour=?)",(start,until,108,cur)))
+  statements.append(("UPDATE youtube_packed_retention_cursor SET next_hour=? WHERE id=1 AND next_hour=? AND NOT EXISTS ("+DUP+")",(until,cur,start,until,1)))
+ return call("",batch=statements,max_write=1200)[1]
+idle=prune(now_fixture)
+before_count=scalar("SELECT count(*) FROM youtube_snapshots")
+compact=prune(now_fixture+2*H)
+after_count=scalar("SELECT count(*) FROM youtube_snapshots")
+assert before_count-after_count==81
+assert scalar("SELECT count(*) FROM youtube_snapshot_payloads")==after_count
+assert scalar("SELECT next_hour FROM youtube_packed_retention_cursor")==now_fixture-D+2*H
+assert scalar("SELECT count(*) FROM youtube_snapshots WHERE captured_at>=? AND captured_at<?",(now_fixture-23*H,now_fixture-22*H))==27
+# Late inserts into compacted hour rewind and next sweep retains the actual newest.
+late_at=now_fixture-24*H+900
+one("INSERT INTO youtube_snapshots VALUES('late-synthetic','KR','0',NULL,?,?,25)",(late_at,late_at//900),w=10)
+assert scalar("SELECT next_hour FROM youtube_packed_retention_cursor")==now_fixture-24*H
+one("INSERT INTO youtube_snapshot_payloads VALUES('late-synthetic','[]')",w=4)
+late=prune(now_fixture+2*H)
+assert scalar("SELECT count(*) FROM youtube_snapshots WHERE region='KR' AND scope='0' AND captured_at>=? AND captured_at<?",(now_fixture-24*H,now_fixture-23*H))==1
+assert scalar("SELECT count(*) FROM youtube_snapshots WHERE id='late-synthetic'")==1
+assert scalar("SELECT count(*) FROM youtube_snapshot_payloads")==scalar("SELECT count(*) FROM youtube_snapshots")
+print("STAGE_RETENTION_VERIFIED",json.dumps({"idle":idle,"compaction":compact,"late":late,"duplicates_deleted":before_count-after_count,"scope_hour_retained":27,"atomic_rollback":True,"cursor_rewind":True,"total_meta_read":total_read,"total_meta_write":total_write,"stage_size":api("GET","/d1/database/"+sid).get("file_size"),"original_and_production_not_modified":True}),flush=True)
