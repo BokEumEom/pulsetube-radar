@@ -218,6 +218,30 @@ test("packed retention v2 is explicit, migrated, and preserves live collector/st
  fixture.sqlite.close();
 });
 
+test("packed collector binds exact 15-minute time range for feed build, not the full region history",async()=>{
+ const fixture=setup(true);
+ const queries=[];
+ const wrapped={...fixture.db,prepare(sql){
+  const stmt=fixture.db.prepare(sql),bind=stmt.bind;
+  stmt.bind=(...values)=>{queries.push({sql,values});return bind.apply(stmt,values);};
+  return stmt;
+ }};
+ const flags={...env(wrapped),RADAR_STORAGE_LAYOUT:"packed-v1"};
+ try{
+  await withUpstream(async(calls)=>{
+   const slot=Math.floor(Date.now()/7_200_000)*7_200_000;
+   const ctx=context();await worker.scheduled({scheduledTime:slot,cron:COLLECTION_CRON},flags,ctx);await Promise.all(ctx.pending);
+   assert.equal(calls.length,27);
+   const selected=queries.filter(x=>x.sql.includes("INDEXED BY youtube_snapshots_region_captured_idx")&&x.sql.includes("captured_bucket"));
+   assert.equal(selected.length,6); // metadata and dedup for three markets
+   for(const {values} of selected){assert.equal(values.length,4);assert.equal(values[2],slot/1000);assert.equal(values[3],slot/1000+900);}
+   const view=await worker.fetch(new Request("http://localhost/api/youtube/signals?region=KR"),flags,context());
+   assert.equal(view.status,200);assert.equal((await view.json()).scopeCount,9);
+  });
+ }finally{fixture.sqlite.close();}
+});
+
+
 function validationFixture() {
   const f=setup(true);
   f.sqlite.exec("DROP TABLE youtube_packed_validation_rollups");
